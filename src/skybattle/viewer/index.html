@@ -1,148 +1,495 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sky-battle replay viewer</title>
+<title>Sky Battle — HSD</title>
 <style>
-/*
- * Instrument-panel palette. Near-black ground, thin bright strokes, monospace
- * labels -- an oscilloscope reading a replay, not a game UI. Squadron hues
- * (cyan / amber) are chosen to both read clearly against --bg.
- */
+/* ===========================================================================
+   Sky Battle replay viewer, dressed as a Block-50 colour MFD in its cockpit
+   housing.
+
+   The HOUSING carries the green (olive panel paint, green-grey bezel, a faint
+   phosphor bloom on the glass); the SYMBOLOGY on the glass carries meaning-
+   coded colour. That split is what a real colour multi-function display does,
+   and it is what lets squadron identity survive -- a monochrome tube would
+   cost us the one thing this viewer must do, which is say whose plane is whose.
+
+   No webfonts: the viewer is served from localhost by http.server and must
+   work with no network at all, so the instrument face is a system monospace
+   stack carried by uppercase and tight tracking rather than by a typeface.
+
+   Every scanline, bloom and smear lives on ONE CSS overlay above the canvas,
+   never in the per-plane draw path -- viewer.js draws each sprite 9 times for
+   the torus seam wrap, so anything in that path costs 9x.
+   =========================================================================== */
+
 :root {
-  --bg: #05080a;
-  --panel: #0b1114;
-  --grid: rgba(140, 200, 210, 0.10);
-  --border: #3a5560;
-  --text: #b9d6cf;
-  --text-dim: #5c7570;
-  --accent: #7cffcb;
+  /* --- housing: olive drab, lit from above --------------------------------- */
+  --panel: #333a28;
+  --panel-hi: #46503a;
+  --panel-lo: #262b21;
+  --bezel: #232820;
+  --bezel-hi: #3c4335;
+  --screw: #6b7361;
+
+  /* --- glass --------------------------------------------------------------- */
+  --glass: #050a07;
+  --glass-edge: #010302;
+  --phosphor: #8fe3a8;      /* the display's own green: chrome, frames, labels */
+  --phosphor-dim: #4d7d5c;
+
+  /* --- legends stencilled on the metal ------------------------------------- */
+  --legend: #cbd4c0;
+  --legend-worn: #97a08d;
+
+  /* --- meaning-coded symbology --------------------------------------------- */
   --squadron-0: #4fd6ff;
   --squadron-1: #ffb454;
-  --dead: #566;
-  --warn: #ff5f5f;
-  --hp-track: rgba(140, 200, 210, 0.12);
+  --squadron-2: #c792ea;
+  --squadron-3: #7ee081;
+  --caution: #ff9d2e;       /* lamp only; deeper than squadron-1 on purpose */
+  --warn: #ff5a4d;
+  --grid: rgba(143, 227, 168, 0.09);
+  --border: #4d7d5c;
+  --accent: #8fe3a8;
+  --dead: #5c6a60;
+  --hp-track: rgba(143, 227, 168, 0.12);
+
+  /* Real grain, no asset file: feTurbulence rendered straight into a data URI. */
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.4'/%3E%3C/svg%3E");
+
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
 }
 
 * { box-sizing: border-box; }
 
 html, body {
-  margin: 0;
   height: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  margin: 0;
 }
 
 body {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
+  background: #14170f;
+  color: var(--legend);
+  font: 12px/1.4 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   overflow: hidden;
 }
 
-header {
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
-  padding: 0.5rem 0.9rem;
-  border-bottom: 1px solid var(--border);
+/* ============================================================ the cockpit ===
+   Three columns: hardware rail, the MFD unit, readout rail. Vertical space is
+   the scarce axis (the arena is square and fits by its height), so the rails
+   flank the glass rather than sitting under it -- they spend horizontal
+   letterbox that was previously dead black.
+   =========================================================================== */
+#cockpit {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 208px;
+  gap: 14px;
+  padding: 14px;
   background: var(--panel);
-  font-size: 0.85rem;
-  letter-spacing: 0.02em;
-  flex-wrap: wrap;
+  background-image: var(--noise), radial-gradient(125% 75% at 50% -15%, var(--panel-hi), transparent 62%);
+  background-blend-mode: overlay, normal;
+  box-shadow: inset 0 0 120px rgba(0, 0, 0, 0.55);
 }
 
-header .label { color: var(--text-dim); }
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
 
-#tick-readout { color: var(--accent); }
+/* A sub-plate screwed onto the panel: every hardware group sits on one. */
+.plate {
+  position: relative;
+  padding: 8px 6px 10px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(0, 0, 0, 0.14));
+  border: 1px solid var(--panel-lo);
+  border-top-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.35);
+}
 
-.score {
-  padding: 0.1rem 0.4rem;
-  border: 1px solid var(--border);
+.plate-label {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: var(--legend-worn);
+  text-align: center;
+  margin-bottom: 7px;
+}
+
+/* Corner screws. Each gets its own rotation, because a real panel was never
+   assembled by a machine that cared. */
+.screw {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background:
+    linear-gradient(var(--slot, 22deg), transparent 42%, rgba(0, 0, 0, 0.75) 42% 58%, transparent 58%),
+    radial-gradient(circle at 35% 30%, var(--screw), #2b3126 75%);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.6), inset 0 0 2px rgba(0, 0, 0, 0.5);
+}
+
+/* ================================================================== lamps ===
+   A caution lamp is a physical housing with a lens: dark and slightly milky
+   when out, glowing when lit. It is deliberately NOT the same amber as
+   squadron 1 -- hardware and symbology should never be confusable.
+   =========================================================================== */
+.lamp {
+  padding: 7px 4px;
   border-radius: 2px;
+  text-align: center;
+  font-size: 9px;
+  line-height: 1.25;
+  letter-spacing: 0.1em;
+  color: #6d6353;
+  background: linear-gradient(180deg, #2a2c22, #1d1f18);
+  border: 1px solid #14160f;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+  transition: color 0.1s, background 0.1s, box-shadow 0.1s;
 }
 
-#score-0 { color: var(--squadron-0); border-color: var(--squadron-0); }
-#score-1 { color: var(--squadron-1); border-color: var(--squadron-1); }
+.lamp.lit {
+  color: #2a1a05;
+  background: linear-gradient(180deg, var(--caution), #d97b12);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 14px rgba(255, 157, 46, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
 
-#degraded-badge {
-  padding: 0.1rem 0.5rem;
+/* ============================================================ rotary knob ===
+   Speed select. The pointer animates to the clicked detent, which is all the
+   physicality a selector needs -- drag-rotate maths would cost real code for
+   the same feeling. Scroll-wheel steps through the stops.
+   =========================================================================== */
+.knob-well {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  margin: 2px auto 0;
+}
+
+.knob-dial {
+  position: absolute;
+  inset: 16px;
+  border-radius: 50%;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 55%),
+    radial-gradient(circle at 38% 28%, #4e5646, #1e2319 78%);
+  border: 1px solid #171b12;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.6), inset 0 -2px 5px rgba(0, 0, 0, 0.55);
+  transform: rotate(var(--angle, -135deg));
+  transition: transform 0.19s cubic-bezier(0.2, 0.85, 0.3, 1.25);
+}
+
+/* The knurled grip: eight flats around the rim. */
+.knob-dial::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 0.07) 0deg 9deg,
+    transparent 9deg 22.5deg
+  );
+}
+
+/* Pointer: a pale wedge from centre to rim, at 12 o'clock before rotation. */
+.knob-dial::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 3px;
+  height: 46%;
+  margin-left: -1.5px;
   border-radius: 2px;
-  background: var(--warn);
-  color: #1a0505;
-  font-weight: 600;
+  background: linear-gradient(var(--legend), var(--legend-worn));
+  box-shadow: 0 0 4px rgba(203, 212, 192, 0.45);
 }
 
-#bot-names { color: var(--text-dim); margin-left: auto; }
-#bot-names .bot-0 { color: var(--squadron-0); }
-#bot-names .bot-1 { color: var(--squadron-1); }
-
-#round-select {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  font-family: inherit;
-  font-size: 0.8rem;
-  padding: 0.15rem 0.3rem;
+/* One scuffed knob on the panel: the speed selector, the one a hand actually
+   uses. A soft light streak rubbed across the grip. */
+.knob-well.scuffed .knob-dial {
+  background:
+    linear-gradient(118deg, transparent 38%, rgba(255, 255, 255, 0.10) 44% 49%, transparent 55%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 55%),
+    radial-gradient(circle at 38% 28%, #4e5646, #1e2319 78%);
 }
 
-main {
+.detent {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 14px;
+  margin: -7px 0 0 -10px;
+  transform: rotate(var(--at)) translateY(-38px) rotate(calc(-1 * var(--at)));
+  display: grid;
+  place-items: center;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--legend-worn);
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.detent:hover { color: var(--legend); }
+.detent[aria-checked="true"] {
+  color: #101408;
+  background: var(--phosphor);
+  box-shadow: 0 0 8px rgba(143, 227, 168, 0.5);
+}
+.detent:focus-visible { outline: 1px solid var(--phosphor); outline-offset: 1px; }
+
+/* ============================================================ toggle switch ==
+   Play / pause. A lever that throws up for RUN, with a lit collar when
+   running. aria-checked keeps it a real switch for a screen reader.
+   =========================================================================== */
+.toggle {
+  position: relative;
+  display: block;
+  width: 38px;
+  height: 60px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+/* The bezel the lever emerges from. */
+.toggle::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 30px;
+  height: 16px;
+  margin-left: -15px;
+  border-radius: 50% / 40%;
+  background: radial-gradient(ellipse at 50% 20%, #454d3d, #1b2016 80%);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.toggle-lever {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  width: 12px;
+  height: 34px;
+  margin-left: -6px;
+  transform-origin: 50% 100%;
+  border-radius: 6px 6px 3px 3px;
+  background: linear-gradient(90deg, #2c3226, #6e7663 45%, #3a4132);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
+  transform: rotate(20deg) scaleY(0.82);
+  transition: transform 0.13s cubic-bezier(0.3, 0.9, 0.3, 1.3);
+}
+
+/* Lever tip, so the throw is readable at a glance. */
+.toggle-lever::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 9px;
+  border-radius: 5px 5px 2px 2px;
+  background: linear-gradient(90deg, #565e4a, #9aa38c 45%, #5d654f);
+}
+
+.toggle[aria-checked="true"] .toggle-lever {
+  transform: rotate(-8deg) scaleY(1);
+}
+
+.toggle-state {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--legend-worn);
+}
+
+.toggle[aria-checked="true"] .toggle-state {
+  color: var(--phosphor);
+  text-shadow: 0 0 6px rgba(143, 227, 168, 0.6);
+}
+
+.toggle:focus-visible { outline: 1px solid var(--phosphor); outline-offset: 2px; }
+
+/* ======================================================= push buttons ======
+   Momentary contacts. They must LOOK pressed, so the depression moves the cap
+   and swaps the bevel, rather than only changing colour.
+   =========================================================================== */
+.push-row {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+
+.push {
+  width: 32px;
+  height: 26px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--legend);
+  border-radius: 3px;
+  cursor: pointer;
+  background: linear-gradient(180deg, #4d5544, #2b3125);
+  border: 1px solid #171b12;
+  border-top-color: #616a54;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 3px rgba(0, 0, 0, 0.55);
+}
+
+.push:active {
+  transform: translateY(2px);
+  background: linear-gradient(180deg, #262c20, #363d2e);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7);
+}
+
+.push:focus-visible { outline: 1px solid var(--phosphor); outline-offset: 1px; }
+
+/* ================================================================ the MFD ===
+   Unit: an OSB row above and below the glass, the bezel between them. The
+   glass is held square by aspect-ratio so a square arena needs no letterbox
+   of its own.
+   =========================================================================== */
+#mfd {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+/* Owns the leftover height after the two OSB rows, so the square bezel inside
+   can size against real available space instead of the whole column. */
+#bezel-wrap {
   flex: 1;
   min-height: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.osb-row {
   display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: nowrap;
+  max-width: 100%;
 }
 
-/* Squadron panel -- down one side, compact. The arena stays the subject. */
-#panel {
-  width: 210px;
-  flex: none;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: var(--panel);
-  padding: 0.5rem;
-  font-size: 0.72rem;
-}
-
-.sq-block { margin-bottom: 0.7rem; }
-.sq-block:last-child { margin-bottom: 0; }
-
-.sq-head {
-  font-weight: 600;
-  margin-bottom: 0.3rem;
-  padding-bottom: 0.15rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.plane-row {
-  padding: 0.2rem 0.25rem;
-  margin-bottom: 0.15rem;
-  cursor: pointer;
-  border: 1px solid transparent;
-  border-radius: 2px;
-}
-
-.plane-row:hover { border-color: var(--border); }
-.plane-row.selected { border-color: var(--accent); }
-.plane-row.dead { opacity: 0.5; }
-
-.plane-label { display: flex; justify-content: space-between; }
-
-.hp-bar {
-  height: 4px;
-  margin: 0.2rem 0;
-  background: var(--hp-track);
-}
-
-.hp-fill { height: 100%; }
-
-.plane-sub { color: var(--text-dim); }
-
-#arena-wrap {
+/* Option Select Button: unlabelled hardware. The GLASS names it -- that is the
+   whole multi-function idea, so the cap carries only a wear mark and the label
+   is rendered inside the display next to it. */
+.osb {
   position: relative;
-  flex: 1;
-  min-width: 0;
+  width: 54px;
+  height: 22px;
+  padding: 0;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--legend-worn);
+  cursor: pointer;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #4a5240, #292f23);
+  border: 1px solid #14180f;
+  border-top-color: #5e6751;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 3px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+/* Rubbed-off legend: a light patch worn into the centre of every cap. */
+.osb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(60% 120% at 50% 120%, rgba(255, 255, 255, 0.10), transparent 70%);
+  pointer-events: none;
+}
+
+.osb:active {
+  transform: translateY(2px);
+  background: linear-gradient(180deg, #242a1e, #343b2c);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7);
+}
+
+.osb:focus-visible { outline: 1px solid var(--phosphor); outline-offset: 1px; }
+
+/* Boxed = selected. The MFD convention for an active option, and the reason
+   this design needs no highlight colour of its own. */
+.osb[aria-pressed="true"], .osb.boxed {
+  color: var(--phosphor);
+  box-shadow:
+    inset 0 0 0 1px var(--phosphor-dim),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 10px rgba(143, 227, 168, 0.22),
+    0 2px 3px rgba(0, 0, 0, 0.5);
+}
+
+.bezel {
+  position: relative;
+  aspect-ratio: 1;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 15px;
+  border-radius: 6px;
+  background: linear-gradient(160deg, var(--bezel-hi), var(--bezel) 45%, #191d15);
+  background-image: var(--noise), linear-gradient(160deg, var(--bezel-hi), var(--bezel) 45%, #191d15);
+  background-blend-mode: soft-light, normal;
+  border: 1px solid #0d1009;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Dust settles in the inner corners of a bezel and never comes out. */
+.bezel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  pointer-events: none;
+  background:
+    radial-gradient(28px 28px at 3% 3%, rgba(0, 0, 0, 0.5), transparent 70%),
+    radial-gradient(24px 24px at 97% 4%, rgba(0, 0, 0, 0.42), transparent 70%),
+    radial-gradient(30px 30px at 4% 97%, rgba(0, 0, 0, 0.46), transparent 70%),
+    radial-gradient(22px 22px at 96% 96%, rgba(0, 0, 0, 0.38), transparent 70%);
+}
+
+.bezel > .screw { z-index: 3; }
+.bezel > .screw.tl { left: 4px;  top: 4px;    --slot: 18deg; }
+.bezel > .screw.tr { right: 4px; top: 4px;    --slot: 74deg; }
+.bezel > .screw.bl { left: 4px;  bottom: 4px; --slot: 128deg; }
+.bezel > .screw.br { right: 4px; bottom: 4px; --slot: 41deg; }
+
+#glass {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 2px;
+  background: radial-gradient(120% 100% at 50% 0%, #08110c, var(--glass) 55%, var(--glass-edge));
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.9),
+    inset 0 0 40px rgba(0, 0, 0, 0.85),
+    inset 0 2px 10px rgba(0, 0, 0, 0.7);
 }
 
 #arena {
@@ -151,125 +498,381 @@ main {
   height: 100%;
 }
 
-#status {
+/* Everything optical, in one layer above the canvas and below the labels:
+   scanlines, phosphor bloom, a diagonal wipe-smear from a thousand cloth
+   passes, and a vignette. No flicker -- the playback is already animating at
+   30 Hz and a flickering overlay fights it. */
+#glass-overlay {
   position: absolute;
-  top: 0.6rem;
-  left: 0.9rem;
-  color: var(--warn);
-  font-size: 0.85rem;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.20) 0 1px, transparent 1px 3px),
+    linear-gradient(114deg, transparent 34%, rgba(255, 255, 255, 0.030) 41%, rgba(255, 255, 255, 0.012) 46%, transparent 53%),
+    linear-gradient(96deg, transparent 62%, rgba(255, 255, 255, 0.020) 67%, transparent 71%),
+    radial-gradient(130% 95% at 50% -8%, rgba(143, 227, 168, 0.09), transparent 62%),
+    radial-gradient(115% 115% at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.55));
 }
 
-#selection {
+/* ==================================================== on-glass symbology ===
+   Chrome drawn by the display itself: corner data blocks, OSB labels, the
+   timeline tape. All phosphor green -- the meaning-coded colours belong to the
+   tracks, not to the furniture.
+   =========================================================================== */
+.glass-text {
   position: absolute;
-  top: 0.6rem;
-  right: 0.9rem;
-  padding: 0.35rem 0.55rem;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  font-size: 0.75rem;
-  line-height: 1.4;
-  white-space: pre-line;
+  z-index: 2;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--phosphor);
+  text-shadow: 0 0 6px rgba(143, 227, 168, 0.45);
   pointer-events: none;
 }
 
-footer {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.5rem 0.9rem;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
-}
+#hud-tl { left: 8px;  top: 20px; }
+#hud-tr { right: 8px; top: 20px; text-align: right; }
+#hud-bl { left: 8px;  bottom: 26px; }
 
-footer button {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  font-family: inherit;
-  font-size: 0.85rem;
-  padding: 0.2rem 0.6rem;
-  cursor: pointer;
-}
+.dim { color: var(--phosphor-dim); text-shadow: none; }
 
-footer button:hover { border-color: var(--accent); color: var(--accent); }
-footer button.active { border-color: var(--accent); color: var(--accent); }
-
-#scrub-wrap {
-  position: relative;
-  flex: 1;
-  display: flex;
-  align-items: center;
-}
-
-#scrub {
-  flex: 1;
-  accent-color: var(--accent);
-}
-
-/* Small marks under the track for ticks whose degraded[] is non-empty --
-   built once per replay load, not redrawn per frame. */
-#degraded-ticks {
+/* OSB labels: one per button, hugging the glass edge nearest its cap, so the
+   screen genuinely names the hardware. */
+.osb-labels {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: 3px;
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  justify-content: center;
   pointer-events: none;
+}
+
+#osb-labels-top    { top: 4px; }
+#osb-labels-bottom { bottom: 34px; }
+
+.osb-label {
+  width: 54px;
+  text-align: center;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--phosphor-dim);
+}
+
+.osb-label.on {
+  color: var(--phosphor);
+  text-shadow: 0 0 6px rgba(143, 227, 168, 0.5);
+}
+
+/* Boxed label -- the display's own way of saying "this option is selected". */
+.osb-label.on::before { content: "["; opacity: 0.7; }
+.osb-label.on::after  { content: "]"; opacity: 0.7; }
+
+/* ========================================================= timeline tape ===
+   Inside the glass, where an MFD keeps its data strip. The range input keeps
+   its semantics (keyboard, drag) and wears a phosphor tape.
+   =========================================================================== */
+#tape {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  height: 22px;
+}
+
+#scrub {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.7), rgba(143, 227, 168, 0.05));
+  border: 1px solid var(--phosphor-dim);
+  border-radius: 1px;
+  outline: none;
+  cursor: pointer;
+}
+
+#scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 5px;
+  height: 16px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--phosphor);
+  box-shadow: 0 0 8px rgba(143, 227, 168, 0.9);
+}
+
+#scrub::-moz-range-thumb {
+  width: 5px;
+  height: 16px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--phosphor);
+  box-shadow: 0 0 8px rgba(143, 227, 168, 0.9);
+}
+
+#scrub:focus-visible { box-shadow: 0 0 0 1px var(--phosphor); }
+
+/* Amber ticks for the frames where a bot answered late, crashed, or talked
+   nonsense -- the exact frames a viewer wants to jump to. */
+#degraded-ticks {
+  position: relative;
+  height: 4px;
+  margin-top: 2px;
 }
 
 #degraded-ticks span {
   position: absolute;
   top: 0;
   width: 2px;
-  height: 3px;
-  background: var(--warn);
+  height: 4px;
+  margin-left: -1px;
+  background: var(--caution);
+  box-shadow: 0 0 5px rgba(255, 157, 46, 0.8);
 }
 
-#frame-readout {
-  color: var(--text-dim);
-  min-width: 9ch;
-  text-align: right;
-  font-size: 0.8rem;
+/* =============================================== selection / status blocks ==*/
+#selection {
+  position: absolute;
+  right: 8px;
+  bottom: 36px;
+  z-index: 2;
+  padding: 5px 8px;
+  white-space: pre;
+  font-size: 10px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  background: rgba(3, 8, 5, 0.82);
+  border: 1px solid currentColor;
+  border-radius: 1px;
 }
 
-.speed-group { display: flex; gap: 0.2rem; }
+#status {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--phosphor);
+  text-shadow: 0 0 8px rgba(143, 227, 168, 0.5);
+  pointer-events: none;
+}
+
+#status:empty { display: none; }
+
+/* ============================================================ right rail ===
+   Squadron readouts as recessed gauges: each is its own little window with its
+   own inner glow, so the rail reads as instruments bolted to a panel rather
+   than a sidebar.
+   =========================================================================== */
+#panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--phosphor-dim) transparent;
+}
+
+.sq-block {
+  padding: 7px 8px 8px;
+  border-radius: 2px;
+  background: radial-gradient(120% 100% at 50% 0%, #0a120d, #050906);
+  border: 1px solid #10140c;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.8),
+    inset 0 2px 8px rgba(0, 0, 0, 0.8),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.sq-head {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(143, 227, 168, 0.16);
+  text-shadow: 0 0 7px currentColor;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plane-row {
+  padding: 4px 3px 5px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+  padding-left: 5px;
+}
+
+.plane-row:hover { background: rgba(143, 227, 168, 0.05); }
+
+.plane-row.selected {
+  border-left-color: var(--phosphor);
+  background: rgba(143, 227, 168, 0.07);
+}
+
+.plane-row.dead { opacity: 0.42; }
+
+.plane-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--phosphor);
+}
+
+.plane-label span { color: var(--warn); font-size: 9px; }
+
+/* Segmented bar: instruments do not draw smooth fills. */
+.hp-bar {
+  position: relative;
+  height: 6px;
+  margin: 4px 0 3px;
+  background: var(--hp-track);
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.hp-fill {
+  height: 100%;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.hp-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 4px, rgba(0, 0, 0, 0.55) 4px 6px);
+  pointer-events: none;
+}
+
+.plane-sub {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--phosphor-dim);
+}
+
+#degraded-badge {
+  padding: 6px 8px;
+  font-size: 9px;
+  line-height: 1.4;
+  color: #2a1405;
+  background: var(--caution);
+  border-radius: 2px;
+  box-shadow: 0 0 14px rgba(255, 157, 46, 0.5);
+}
+
+#bot-names { display: none; } /* superseded by the per-squadron gauges */
+
+/* ============================================================== narrow ======
+   Below ~900px the rails have nowhere to go, so they stack under the unit and
+   the glass gives up its square.
+   =========================================================================== */
+@media (max-width: 900px) {
+  #cockpit {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .rail { flex-direction: row; flex-wrap: wrap; }
+  .rail-right { max-height: 30vh; }
+  #panel { flex-direction: row; overflow-x: auto; }
+  .sq-block { min-width: 170px; }
+  .bezel { aspect-ratio: auto; width: 100%; }
+}
 </style>
 </head>
 <body>
-<header>
-  <span><span class="label">TICK</span> <span id="tick-readout">--</span></span>
-  <span class="score" id="score-0">SQ0 --</span>
-  <span class="score" id="score-1">SQ1 --</span>
-  <span id="degraded-badge" hidden></span>
-  <span id="bot-names"></span>
-  <select id="round-select" hidden></select>
-</header>
+<div id="cockpit">
 
-<main>
-  <aside id="panel"></aside>
-  <div id="arena-wrap">
-    <canvas id="arena"></canvas>
-    <div id="status"></div>
-    <div id="selection" hidden></div>
-  </div>
-</main>
+  <!-- ------------------------------------------------ left rail: hardware -->
+  <div class="rail rail-left">
+    <div class="plate">
+      <span class="screw" style="left:3px;top:3px;--slot:34deg"></span>
+      <span class="screw" style="right:3px;bottom:3px;--slot:97deg"></span>
+      <div id="caution-lamp" class="lamp">Master<br>Caution</div>
+    </div>
 
-<footer>
-  <button id="step-back" title="Step back (Left arrow)">&laquo;</button>
-  <button id="play" title="Play / pause (Space)">Play</button>
-  <button id="step-fwd" title="Step forward (Right arrow)">&raquo;</button>
-  <div id="scrub-wrap">
-    <input id="scrub" type="range" min="0" max="0" value="0" step="1">
-    <div id="degraded-ticks"></div>
-  </div>
-  <span id="frame-readout">0 / 0</span>
-  <div class="speed-group">
-    <button id="speed-1" class="active" data-speed="1">1x</button>
-    <button id="speed-2" data-speed="2">2x</button>
-    <button id="speed-4" data-speed="4">4x</button>
-  </div>
-</footer>
+    <div class="plate">
+      <div class="plate-label">Speed</div>
+      <div class="knob-well scuffed" id="speed-knob">
+        <div class="knob-dial" id="speed-dial"></div>
+        <button class="detent" data-speed="0.5" style="--at:-135deg" role="radio" aria-checked="false">&frac12;</button>
+        <button class="detent" data-speed="1"   style="--at:-45deg"  role="radio" aria-checked="true">1</button>
+        <button class="detent" data-speed="2"   style="--at:45deg"   role="radio" aria-checked="false">2</button>
+        <button class="detent" data-speed="4"   style="--at:135deg"  role="radio" aria-checked="false">4</button>
+      </div>
+    </div>
 
+    <div class="plate">
+      <div class="plate-label">Run</div>
+      <button id="play" class="toggle" role="switch" aria-checked="false"
+              title="Play / pause (Space)">
+        <span class="toggle-state" id="play-state">Hold</span>
+        <span class="toggle-lever"></span>
+      </button>
+    </div>
+
+    <div class="plate">
+      <div class="plate-label">Step</div>
+      <div class="push-row">
+        <button id="step-back" class="push" title="Step back (Left arrow)">&#9666;</button>
+        <button id="step-fwd" class="push" title="Step forward (Right arrow)">&#9656;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------- the MFD unit -->
+  <div id="mfd">
+    <div class="osb-row" id="osb-top"></div>
+
+    <div id="bezel-wrap"><div class="bezel">
+      <span class="screw tl"></span>
+      <span class="screw tr"></span>
+      <span class="screw bl"></span>
+      <span class="screw br"></span>
+
+      <div id="glass">
+        <canvas id="arena"></canvas>
+        <div id="glass-overlay"></div>
+
+        <div class="glass-text" id="hud-tl">HSD</div>
+        <div class="glass-text" id="hud-tr">RNG <span id="rng-readout">----</span></div>
+        <div class="glass-text" id="hud-bl">T+<span id="tick-readout">----</span>
+          <span class="dim" id="frame-readout">0 / 0</span></div>
+
+        <div class="osb-labels" id="osb-labels-top"></div>
+        <div class="osb-labels" id="osb-labels-bottom"></div>
+
+        <div id="tape">
+          <input id="scrub" type="range" min="0" max="0" value="0" step="1"
+                 aria-label="Timeline">
+          <div id="degraded-ticks"></div>
+        </div>
+
+        <div id="selection" hidden></div>
+        <div id="status"></div>
+      </div>
+    </div></div>
+
+    <div class="osb-row" id="osb-bottom"></div>
+  </div>
+
+  <!-- --------------------------------------------- right rail: readouts -->
+  <div class="rail rail-right">
+    <div id="degraded-badge" hidden></div>
+    <div id="panel"></div>
+    <span id="bot-names"></span>
+  </div>
+
+</div>
 <script src="viewer.js"></script>
 </body>
 </html>
