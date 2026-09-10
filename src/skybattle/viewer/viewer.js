@@ -60,8 +60,13 @@ const speedDialEl = document.getElementById("speed-dial");
 const detentBtns = [...speedKnobEl.querySelectorAll(".detent")];
 const osbTopEl = document.getElementById("osb-top");
 const osbBottomEl = document.getElementById("osb-bottom");
+const osbLeftEl = document.getElementById("osb-left");
+const osbRightEl = document.getElementById("osb-right");
 const osbLabelsTopEl = document.getElementById("osb-labels-top");
 const osbLabelsBottomEl = document.getElementById("osb-labels-bottom");
+const osbLabelsLeftEl = document.getElementById("osb-labels-left");
+const osbLabelsRightEl = document.getElementById("osb-labels-right");
+const glassEl = document.getElementById("glass");
 
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -85,7 +90,11 @@ const state = {
   originY: 0,
   selectedId: null, // keyed on plane id, never array index -- persists across ticks and seam copies
   // DCLT, the display's own declutter levels -- driven by the bottom OSB row.
-  declutter: { trails: true, cones: true, grid: true },
+  declutter: { trails: true, cones: true, grid: true, bullets: true },
+  roundPage: 0, // which window of 5 rounds the top band is showing
+  rounds: [],
+  roundName: null,
+  focusedSquadron: undefined, // last squadron the left band was built for
 };
 
 // Step 2 -- resolve which round to show and load it
@@ -108,7 +117,7 @@ async function main() {
     showStatus("load failed: no replay found (empty /rounds.json and no ?replay= given)");
     return;
   }
-  populateRoundSelect(rounds, name);
+  state.rounds = rounds;
   try {
     await loadReplay(name);
   } catch (err) {
@@ -137,30 +146,58 @@ function roundLabel(r) {
   return bits.length ? `${base} · ${bits.join(" · ")}` : base;
 }
 
-// An OSB is unlabelled hardware; the GLASS names it. So each button is built with
-// a matching label element positioned inside the display beside it, and the pair is
-// always updated together -- that pairing is the multi-function idea itself, and it
-// is why no cap in this viewer carries printed text.
-function buildOsbRow(rowEl, labelsEl, items) {
+// An OSB is unlabelled hardware; the GLASS names it. So each cap is built with a
+// matching label element positioned inside the display beside it, and the pair
+// is always updated together -- that pairing is the multi-function idea itself.
+//
+// A band is ALWAYS five caps. An entry with no label renders a cap with no
+// number that does nothing, because nothing on the glass names it -- which is
+// exactly how an unassigned OSB behaves on a real page, and is why this viewer
+// can have twenty buttons without twenty invented features.
+const OSB_PER_BAND = 5;
+
+// Numbering runs clockwise from the top-left, as printed on the real case:
+// 1-5 across the top, 6-10 down the right, 15-11 across the bottom, 20-16 down
+// the left.
+const OSB_NUMBERS = {
+  top: [1, 2, 3, 4, 5],
+  right: [6, 7, 8, 9, 10],
+  bottom: [15, 14, 13, 12, 11],
+  left: [20, 19, 18, 17, 16],
+};
+
+function buildOsbBand(band, rowEl, labelsEl, items) {
+  const numbers = OSB_NUMBERS[band];
+  const padded = [...items];
+  while (padded.length < OSB_PER_BAND) padded.push(null);
+
   rowEl.replaceChildren(
-    ...items.map((item) => {
+    ...padded.slice(0, OSB_PER_BAND).map((item, i) => {
+      const slot = document.createElement("div");
+      slot.className = "osb-slot";
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "osb";
+      btn.innerHTML = `<span class="num">${numbers[i]}</span>`;
+      slot.appendChild(btn);
+      if (!item) {
+        btn.disabled = true;
+        btn.setAttribute("aria-hidden", "true");
+        return slot;
+      }
       btn.setAttribute("aria-pressed", String(!!item.on));
       btn.setAttribute("aria-label", item.title ?? item.label);
-      btn.title = item.title ?? item.label;
+      btn.title = `OSB ${numbers[i]} — ${item.title ?? item.label}`;
       btn.addEventListener("click", item.onClick);
-      return btn;
+      return slot;
     }),
   );
-  // A boxed label is the MFD's way of saying "this option is selected", which is
-  // why the design needs no highlight colour of its own.
+
   labelsEl.replaceChildren(
-    ...items.map((item) => {
+    ...padded.slice(0, OSB_PER_BAND).map((item) => {
       const el = document.createElement("div");
-      el.className = "osb-label" + (item.on ? " on" : "");
-      el.textContent = item.label;
+      el.className = "osb-label" + (item && item.on ? " on" : "");
+      el.textContent = item ? item.label : "";
       return el;
     }),
   );
@@ -173,47 +210,94 @@ function osbRoundLabel(name) {
   return digits ? `R${digits[1].slice(-2).padStart(2, "0")}` : name.slice(0, 6).toUpperCase();
 }
 
-function populateRoundSelect(rounds, selected) {
+// TOP BAND -- rounds. More than five rounds does not fit five caps, and a match
+// can be fifteen, so OSB 1 and 5 become page arrows and the middle three carry
+// rounds. That is how a real page handles a list too.
+function buildRoundBand() {
+  const rounds = state.rounds;
   if (rounds.length < 2) {
-    osbTopEl.replaceChildren();
-    osbLabelsTopEl.replaceChildren();
+    buildOsbBand("top", osbTopEl, osbLabelsTopEl, []);
     return;
   }
-  buildOsbRow(
-    osbTopEl,
-    osbLabelsTopEl,
-    rounds.map((r) => ({
-      label: osbRoundLabel(r.name),
-      title: roundLabel(r),
-      on: r.name === selected,
-      // Swap the replay in place rather than navigating: a full page load would
-      // re-fetch everything and throw away the scrub position for no reason. The
-      // URL still gets ?replay= updated (via replaceState) so links stay sharable.
-      onClick: async () => {
-        const url = new URL(location.href);
-        url.searchParams.set("replay", r.name);
-        history.replaceState(null, "", url.toString());
-        try {
-          await loadReplay(r.name);
-          populateRoundSelect(rounds, r.name);
-        } catch (err) {
-          showStatus(`load failed: ${err.message}`);
-          console.error(err);
-        }
-      },
-    })),
-  );
+  if (rounds.length <= OSB_PER_BAND) {
+    buildOsbBand("top", osbTopEl, osbLabelsTopEl, rounds.map(roundItem));
+    return;
+  }
+  const perPage = OSB_PER_BAND - 2;
+  const pages = Math.ceil(rounds.length / perPage);
+  const page = Math.max(0, Math.min(pages - 1, state.roundPage));
+  const window = rounds.slice(page * perPage, page * perPage + perPage);
+  buildOsbBand("top", osbTopEl, osbLabelsTopEl, [
+    { label: "<", title: "previous page of rounds", onClick: () => pageRounds(-1, pages) },
+    ...window.map(roundItem),
+    { label: ">", title: "next page of rounds", onClick: () => pageRounds(1, pages) },
+  ]);
 }
 
-// DCLT: the declutter row. These are real options rather than furniture -- a
-// bezel of inert buttons would be worse than none.
-function buildDeclutterRow() {
+function pageRounds(delta, pages) {
+  state.roundPage = Math.max(0, Math.min(pages - 1, state.roundPage + delta));
+  buildRoundBand();
+}
+
+function roundItem(r) {
+  return {
+    label: osbRoundLabel(r.name),
+    title: roundLabel(r),
+    on: r.name === state.roundName,
+    // Swap the replay in place rather than navigating: a full page load would
+    // re-fetch everything and throw away the scrub position for no reason. The
+    // URL still gets ?replay= updated (via replaceState) so links stay sharable.
+    onClick: async () => {
+      const url = new URL(location.href);
+      url.searchParams.set("replay", r.name);
+      history.replaceState(null, "", url.toString());
+      try {
+        await loadReplay(r.name);
+      } catch (err) {
+        showStatus(`load failed: ${err.message}`);
+        console.error(err);
+      }
+    },
+  };
+}
+
+// RIGHT BAND -- moving about the timeline. A degraded tick is the frame a viewer
+// most wants to reach, so it gets its own button rather than a hunt along the tape.
+function buildNavBand() {
+  buildOsbBand("right", osbRightEl, osbLabelsRightEl, [
+    { label: "|<", title: "first frame", onClick: () => jumpTo(0) },
+    { label: "-10", title: "back ten frames", onClick: () => jumpTo(state.index - 10) },
+    { label: "+10", title: "forward ten frames", onClick: () => jumpTo(state.index + 10) },
+    { label: ">|", title: "last frame", onClick: () => jumpTo(state.frames.length - 1) },
+    { label: "CTN", title: "next degraded tick", onClick: nextDegraded },
+  ]);
+}
+
+function jumpTo(i) {
+  state.playing = false;
+  setPlayVisual(false);
+  setIndex(i);
+}
+
+function nextDegraded() {
+  for (let i = state.index + 1; i < state.frames.length; i++) {
+    if (state.frames[i].degraded && state.frames[i].degraded.length > 0) return jumpTo(i);
+  }
+  showStatus("no further degraded tick");
+  setTimeout(() => showStatus(""), 1200);
+}
+
+// BOTTOM BAND -- DCLT, the display's own declutter levels. Real options rather
+// than furniture: a bezel of inert buttons would be worse than none.
+function buildDeclutterBand() {
   const opts = [
     ["trails", "TRAILS"],
     ["cones", "CONES"],
     ["grid", "GRID"],
+    ["bullets", "BLLT"],
   ];
-  buildOsbRow(
+  buildOsbBand(
+    "bottom",
     osbBottomEl,
     osbLabelsBottomEl,
     opts.map(([key, label]) => ({
@@ -222,11 +306,71 @@ function buildDeclutterRow() {
       on: state.declutter[key],
       onClick: () => {
         state.declutter[key] = !state.declutter[key];
-        buildDeclutterRow();
+        buildDeclutterBand();
         render();
       },
     })),
   );
+}
+
+// LEFT BAND -- squadron focus. Selecting a squadron picks its first living plane,
+// which is what drives the fog-of-war dimming and the vision cones, so this is
+// the fastest way to ask "what could Boris actually see here?".
+function buildSquadronBand() {
+  if (!state.header) {
+    buildOsbBand("left", osbLeftEl, osbLabelsLeftEl, []);
+    return;
+  }
+  const frame = state.frames[state.index];
+  const selected = frame && frame.planes.find((p) => p.id === state.selectedId);
+  buildOsbBand(
+    "left",
+    osbLeftEl,
+    osbLabelsLeftEl,
+    state.header.squadrons.map((_, sq) => ({
+      label: `SQ${sq}`,
+      title: `focus squadron ${sq}`,
+      on: selected != null && selected.squadron === sq,
+      onClick: () => focusSquadron(sq),
+    })),
+  );
+}
+
+function focusSquadron(sq) {
+  const frame = state.frames[state.index];
+  if (!frame) return;
+  const mine = frame.planes.filter((p) => p.squadron === sq);
+  const pick = mine.find((p) => p.alive) ?? mine[0];
+  if (pick) {
+    state.selectedId = pick.id;
+    render();
+  }
+}
+
+// The four corner controls. BRT, CON and SYM step a CSS filter on the glass, so
+// they are real controls rather than dressing. GAIN is a sensor control with no
+// analogue in a replay, so it stays legitimately unassigned -- the same honesty
+// as a blank OSB.
+const CTL_LEVELS = {
+  brt: { prop: "--brt", values: [0.72, 1, 1.35] },
+  con: { prop: "--con", values: [0.8, 1, 1.3] },
+  sym: { prop: "--sym", values: [0.55, 1, 1.5] },
+};
+
+function wireCornerControls() {
+  for (const [key, spec] of Object.entries(CTL_LEVELS)) {
+    const btn = document.getElementById(`ctl-${key}`);
+    let level = 1;
+    const apply = () => {
+      glassEl.style.setProperty(spec.prop, String(spec.values[level]));
+      btn.querySelector(".level").textContent = String(level + 1);
+    };
+    btn.addEventListener("click", () => {
+      level = (level + 1) % spec.values.length;
+      apply();
+    });
+    apply();
+  }
 }
 
 async function loadReplay(name) {
@@ -239,6 +383,7 @@ async function loadReplay(name) {
   const lines = text.split("\n").filter((l) => l.length > 0);
   if (lines.length < 1) throw new Error(`${name} is empty`);
 
+  state.roundName = name;
   state.header = JSON.parse(lines[0]);
   state.frames = lines.slice(1).map((l) => JSON.parse(l));
   state.index = 0;
@@ -259,6 +404,8 @@ async function loadReplay(name) {
   });
   botNamesEl.replaceChildren(frag);
   rngReadout.textContent = String(Math.round(state.header.arena[0]));
+  buildRoundBand();
+  buildSquadronBand();
 
   showStatus("");
   resizeCanvas();
@@ -345,7 +492,7 @@ function render() {
       drawCones(selected);
       drawBubble(selected);
     }
-    for (const b of frame.bullets) drawBullet(b);
+    if (state.declutter.bullets) for (const b of frame.bullets) drawBullet(b);
     for (const p of frame.planes) drawPlane(p, selected, frame.visible);
   });
   ctx.restore();
@@ -354,6 +501,14 @@ function render() {
   drawDegradedBadge(frame);
   drawSelection(selected);
   drawPanel(frame);
+  // Only when the focused squadron actually changes: render() runs at 30 Hz
+  // during playback, and rebuilding the band's ten nodes every frame would both
+  // waste the work and yank a button out from under a click.
+  const focused = selected ? selected.squadron : null;
+  if (focused !== state.focusedSquadron) {
+    state.focusedSquadron = focused;
+    buildSquadronBand();
+  }
 }
 
 function drawArena(arenaW, arenaH, rect) {
@@ -921,7 +1076,10 @@ panelEl.addEventListener("click", (ev) => {
   render();
 });
 
-buildDeclutterRow();
+buildDeclutterBand();
+buildNavBand();
+buildSquadronBand();
+wireCornerControls();
 setSpeed(state.speed);
 setPlayVisual(false);
 main();
