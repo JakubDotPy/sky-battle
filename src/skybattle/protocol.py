@@ -25,9 +25,16 @@ from .state import (
 # checking the tail means a new field fails at import instead of silently vanishing from every
 # bot's view. `bubble_range` is a scalar appended AFTER the tuple fields (state.py appends
 # fields at the end, always), so it cannot join the `p[:_SCALARS]` prefix -- it gets its own
-# wire key instead, same as `guns` and `contacts` do.
+# wire key instead, same as `guns` and `contacts` do. The three hit counts share one key.
 _SCALARS = OwnPlane._fields.index("guns")
-if OwnPlane._fields[_SCALARS:] != ("guns", "contacts", "bubble_range"):
+if OwnPlane._fields[_SCALARS:] != (
+    "guns",
+    "contacts",
+    "bubble_range",
+    "tail_hits",
+    "engine_hits",
+    "wing_hits",
+):
     raise RuntimeError(f"OwnPlane layout changed to {OwnPlane._fields!r}; update encode_view/decode_view")
 
 # The wire already carries `[type_name, fields]`, so handing a bot the named type costs one
@@ -72,6 +79,7 @@ def encode_view(view: View, rng_seed: int | str) -> dict:
                 "guns": [list(g) for g in p.guns],
                 "contacts": [list(c) for c in p.contacts],
                 "bubble_range": p.bubble_range,
+                "hits": [p.tail_hits, p.engine_hits, p.wing_hits],
             }
             for p in view.planes
         ],
@@ -104,6 +112,9 @@ def decode_view(payload: dict) -> View:
                     for c in entry["contacts"]
                 ),
                 bubble_range=float(entry["bubble_range"]),
+                tail_hits=int(entry["hits"][0]),
+                engine_hits=int(entry["hits"][1]),
+                wing_hits=int(entry["hits"][2]),
             )
         )
     return View(

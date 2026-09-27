@@ -10,6 +10,17 @@
 # expires; since a round inherits the shooter's velocity, a faster plane's rounds cover more
 # ground in that time, so speed buys reach as well as a shorter time-to-target. dispersion_deg,
 # muzzle_speed and lifetime_ticks below are placeholders for a later balance pass.
+#
+# Hit location: every hit is sorted by where the round came FROM, relative to the target's nose
+# and allowing for both planes' motion. From behind (the rear 90 deg) it hits the tail, from
+# ahead (the front 90 deg) the engine, otherwise a wing. Each hit costs a fixed fraction:
+#   tail_hit   -- of turn rate, at every speed
+#   engine_hit -- of acceleration, and of the band between stall and top speed
+#   wing_hit   -- added to stall and corner speed, as a fraction of nominal: the plane needs
+#                 more speed to stay up and to turn at its best
+# Hits stack linearly, down to limits set in classes.py (half the turn rate, half the speed
+# band, 1.5x stall speed), so a shot-up plane still flies. Hit points are separate: they only
+# decide when the plane goes down.
 
 [scout]
 hp = 70
@@ -36,6 +47,9 @@ rear_cone_range = 0.0
 # anything the bubble does not already cover, and well above any class's turn circle
 # (~26-32 u) so a plane cannot rotate out of its own bubble.
 bubble_range = 120.0
+tail_hit = 0.05
+engine_hit = 0.05
+wing_hit = 0.05
 
   [[scout.guns]]
   name = "forward"
@@ -64,6 +78,9 @@ cone_range = 600.0
 rear_cone_deg = 0.0
 rear_cone_range = 0.0
 bubble_range = 150.0
+tail_hit = 0.05
+engine_hit = 0.05
+wing_hit = 0.05
 
   [[fighter.guns]]
   name = "forward"
@@ -97,6 +114,9 @@ rear_cone_range = 350.0
 # it (big bubble): a lookout in the tail does not need to swing the plane's nose to notice a
 # fighter fifty units off the wing.
 bubble_range = 220.0
+tail_hit = 0.05
+engine_hit = 0.05
+wing_hit = 0.05
 
   [[bomber.guns]]
   name = "forward"

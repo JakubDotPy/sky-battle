@@ -52,6 +52,9 @@ cone_range = 900.0
 rear_cone_deg = 0.0
 rear_cone_range = 0.0
 bubble_range = 120.0
+tail_hit = 0.05
+engine_hit = 0.05
+wing_hit = 0.05
 [[scout.guns]]
 name = "forward"
 bearing_deg = 0.0
@@ -133,4 +136,22 @@ def test_a_zero_muzzle_speed_is_rejected(tmp_path):
     bad = tmp_path / "muzzle.toml"
     bad.write_text(_MINIMAL_BAD_TABLE.replace("muzzle_speed = 34.0", "muzzle_speed = 0.0"))
     with pytest.raises(ValueError, match="muzzle_speed"):
+        load_classes(bad)
+
+
+def test_a_wing_hit_fraction_outside_0_1_is_rejected(tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_text(_MINIMAL_BAD_TABLE.replace("wing_hit = 0.05", "wing_hit = -0.1"))
+    with pytest.raises(ValueError, match="wing_hit"):
+        load_classes(bad)
+
+
+def test_a_stall_speed_that_wing_hits_could_push_past_top_speed_is_rejected(tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_text(
+        _MINIMAL_BAD_TABLE.replace("stall_speed = 3.0", "stall_speed = 6.0").replace(
+            "corner_speed = 5.0", "corner_speed = 7.0"
+        )
+    )
+    with pytest.raises(ValueError, match="WING_CAP"):
         load_classes(bad)

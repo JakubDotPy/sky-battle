@@ -67,7 +67,10 @@ class Contact(NamedTuple):
 
 
 class OwnPlane(NamedTuple):
-    """A plane the bot commands. Never fogged."""
+    """A plane the bot commands. Never fogged.
+
+    Speeds are the plane's CURRENT limits, with its hits applied -- see `tail_hits` below.
+    """
 
     id: int
     kind: str
@@ -94,6 +97,14 @@ class OwnPlane(NamedTuple):
     Heading-independent: anything this close is seen regardless of where the nose points.
     Appended last, after `contacts` -- see protocol.py, whose wire format treats it as its
     own key rather than assuming the tuple-valued tail stays contiguous.
+    """
+    tail_hits: int = 0
+    engine_hits: int = 0
+    wing_hits: int = 0
+    """Hits this plane has taken to each system, sorted by the direction each round came from:
+    from behind the tail, from ahead the engine, otherwise a wing. Their effect is already in
+    `stall_speed`, `corner_speed` and `max_speed`, which report what the plane can do NOW;
+    a tail hit also costs turn rate, which has no field here.
     """
 
 

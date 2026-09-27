@@ -46,6 +46,9 @@ def _view():
         guns=(g,),
         contacts=(c,),
         bubble_range=120.0,
+        tail_hits=1,
+        engine_hits=2,
+        wing_hits=3,
     )
     return View(tick=12, arena=(2000.0, 2000.0), planes=(p,), events=())
 
@@ -62,6 +65,7 @@ def test_view_survives_a_json_round_trip_as_typed_objects():
     assert back.planes[0].contacts[0].seen_by == (0, 1)
     assert back.planes[0].guns[0].cooldown_ticks_left == 2
     assert back.planes[0].bubble_range == 120.0
+    assert (back.planes[0].tail_hits, back.planes[0].engine_hits, back.planes[0].wing_hits) == (1, 2, 3)
 
 
 def test_events_survive_the_wire_as_their_named_types():
@@ -133,4 +137,11 @@ def test_the_encoder_pins_ownplane_layout():
     is exactly the one a hardcoded slice would drop without error.
     """
     assert OwnPlane._fields.index("guns") == protocol._SCALARS
-    assert OwnPlane._fields[protocol._SCALARS :] == ("guns", "contacts", "bubble_range")
+    assert OwnPlane._fields[protocol._SCALARS :] == (
+        "guns",
+        "contacts",
+        "bubble_range",
+        "tail_hits",
+        "engine_hits",
+        "wing_hits",
+    )

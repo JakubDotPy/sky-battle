@@ -9,17 +9,32 @@ original assignment's turn-or-shoot constraint.
 """
 
 from . import geom
-from .classes import PlaneClass
-
-DAMAGE_FLOOR = 0.7
-"""Performance multiplier at zero hit points. A shot-up aeroplane flies worse."""
+from .classes import ENGINE_FLOOR, TAIL_FLOOR, WING_CAP, PlaneClass
 
 
-def damage_factor(hp: int, hp_max: int) -> float:
-    return DAMAGE_FLOOR + (1.0 - DAMAGE_FLOOR) * (max(hp, 0) / hp_max)
+def damaged(cls: PlaneClass, tail_hits: int, engine_hits: int, wing_hits: int) -> PlaneClass:
+    """The class as this airframe actually flies it, after hits to each system.
+
+    Each hit costs a fixed per-class fraction, stacking linearly to a floor so a shot-up plane
+    still flies. Wings go first because engine damage shrinks the band ABOVE stall speed rather
+    than top speed itself: that way no combination of hits can push top speed below stall.
+    """
+    tail = max(TAIL_FLOOR, 1.0 - cls.tail_hit * tail_hits)
+    engine = max(ENGINE_FLOOR, 1.0 - cls.engine_hit * engine_hits)
+    wing = min(WING_CAP, 1.0 + cls.wing_hit * wing_hits)
+    stall = cls.stall_speed * wing
+    return cls._replace(
+        turn_at_stall=cls.turn_at_stall * tail,
+        turn_at_corner=cls.turn_at_corner * tail,
+        turn_at_max=cls.turn_at_max * tail,
+        max_speed=stall + (cls.max_speed - stall) * engine,
+        accel=cls.accel * engine,
+        stall_speed=stall,
+        corner_speed=cls.corner_speed * wing,
+    )
 
 
-def turn_rate_deg(cls: PlaneClass, speed: float, damage_factor: float) -> float:
+def turn_rate_deg(cls: PlaneClass, speed: float) -> float:
     """Degrees per tick available at this speed. Piecewise linear through three points."""
     if speed <= cls.corner_speed:
         lo, hi = cls.stall_speed, cls.corner_speed
@@ -29,7 +44,7 @@ def turn_rate_deg(cls: PlaneClass, speed: float, damage_factor: float) -> float:
         a, b = cls.turn_at_corner, cls.turn_at_max
     span = hi - lo
     t = 0.0 if span <= 0.0 else min(max((speed - lo) / span, 0.0), 1.0)
-    return (a + (b - a) * t) * damage_factor
+    return a + (b - a) * t
 
 
 def step(
@@ -38,24 +53,24 @@ def step(
     y: float,
     heading_deg: float,
     speed: float,
-    hp: int,
-    hp_max: int,
     throttle: float,
     steer: float,
     arena: tuple[float, float],
 ) -> tuple[float, float, float, float]:
-    """Advance one plane one tick. Returns (x, y, heading_deg, speed)."""
+    """Advance one plane one tick. Returns (x, y, heading_deg, speed).
+
+    `cls` is the class as damaged -- see `damaged` -- so hits reach the flight model here.
+    """
     w, h = arena
-    df = damage_factor(hp, hp_max)
 
     # Step 1 - turn. Rate depends on the speed we came in with.
-    rate = turn_rate_deg(cls, speed, df)
+    rate = turn_rate_deg(cls, speed)
     turned = rate * max(min(steer, 1.0), -1.0)
     heading_deg = geom.normalize_deg(heading_deg + turned)
 
     # Step 2 - thrust toward the commanded setting. Throttle is a lever position, so the
     # target it implies is a ceiling the plane approaches, not a speed it is granted.
-    ceiling = cls.stall_speed + max(min(throttle, 1.0), 0.0) * (cls.max_speed * df - cls.stall_speed)
+    ceiling = cls.stall_speed + max(min(throttle, 1.0), 0.0) * (cls.max_speed - cls.stall_speed)
     if speed < ceiling:
         speed = min(speed + cls.accel, ceiling)
     elif speed > ceiling:

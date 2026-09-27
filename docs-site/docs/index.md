@@ -83,11 +83,23 @@ numbers per gun.
 
 ## Damage
 
-Hit points are not a flat pool that flies the same right up to zero. A damaged plane's top speed
-and turn rate both fall as it takes hits, bottoming out at a fraction of full capability at zero
-HP. A wounded target is therefore genuinely easier prey, not just closer to dying — which is
-also why an enemy's hit points are one of the few facts about it a bot is allowed to see (see
-[Writing a bot](writing-a-bot.md#what-a-bot-receives)).
+Hit points decide only when a plane goes down. How it flies on the way there depends on **where**
+it was hit. Every hit is sorted by the direction the round came from, measured from the target's
+nose and allowing for both planes' motion:
+
+| Round came from | System hit | Effect of each hit |
+|---|---|---|
+| Ahead (within 45° of the nose) | Engine | Less acceleration, and a smaller band between stall and top speed |
+| Behind (within 45° of the tail) | Tail | Less turn rate, at every speed |
+| Either side | Wings | Higher stall and corner speed: it needs more speed to stay up and to turn at its best |
+
+Each hit costs a fixed fraction per class (see [Reference](reference.md#hit-location)), and hits
+stack down to a limit so a shot-up plane still flies: half its turn rate, half its speed band,
+and 1.5 times its stall speed. The three systems are independent, so a plane that lost its tail
+to a pursuer is still fast, and one that won a head-on pass may limp away from it. Your own
+plane's hit counts and its current speed limits are in its state (see
+[Writing a bot](writing-a-bot.md#what-a-bot-receives)). An enemy's are not, since you cannot see
+the holes in someone else's tail, but its hit points are visible.
 
 ## Round end and scoring
 

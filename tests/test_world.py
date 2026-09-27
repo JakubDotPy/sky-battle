@@ -3,7 +3,7 @@ import pytest
 from skybattle import geom
 from skybattle.classes import load_classes
 from skybattle.state import Action, PlaneDestroyed
-from skybattle.world import World
+from skybattle.world import World, hit_location
 
 CLASSES = load_classes()
 ARENA = (2000.0, 2000.0)
@@ -80,6 +80,46 @@ def test_a_bullet_damages_an_enemy_and_credits_the_shooter():
     w.tick({0: {a: Action(fire=frozenset({0}))}, 1: {b: Action()}})
     assert w.planes[b].hp < before
     assert w.damage_dealt[0] > 0.0
+
+
+@pytest.mark.parametrize(
+    ("bullet_v", "expected"),
+    [
+        ((-30.0, 0.0), "engine"),  # head-on: the round comes at the nose
+        ((34.0, 0.0), "tail"),  # a pursuer's round overtaking from behind
+        ((6.0, 0.0), "tail"),  # barely overtaking is still from behind
+        ((4.0, 30.0), "wing"),  # crossing from below
+        ((4.0, -30.0), "wing"),  # crossing from above
+    ],
+)
+def test_hit_location_is_where_the_round_came_from_in_the_targets_frame(bullet_v, expected):
+    # Target flies east at 4 u/tick, so each case is judged relative to that motion.
+    assert hit_location(0.0, 4.0, *bullet_v) == expected
+
+
+def test_a_hit_from_behind_damages_the_tail_and_the_view_shows_it():
+    w = _world()
+    a, b = min(w.planes), max(w.planes)
+    # both fly east; the target sits one tick of bullet travel ahead of the shooter
+    w.planes[a].x, w.planes[a].y, w.planes[a].heading_deg = 500.0, 500.0, 0.0
+    w.planes[b].x, w.planes[b].y, w.planes[b].heading_deg = 515.0, 500.0, 0.0
+    w.tick({0: {a: Action(fire=frozenset({0}))}, 1: {b: Action()}})
+    hit = w.planes[b]
+    assert (hit.tail_hits, hit.engine_hits, hit.wing_hits) == (1, 0, 0)
+    own = w.views()[1].planes[0]
+    assert own.tail_hits == 1
+    assert own.max_speed == CLASSES["fighter"].max_speed  # a tail hit costs turning, not speed
+
+
+def test_an_engine_hit_lowers_the_top_speed_the_view_reports():
+    w = _world()
+    a, b = min(w.planes), max(w.planes)
+    w.planes[a].x, w.planes[a].y, w.planes[a].heading_deg = 500.0, 500.0, 0.0
+    w.planes[b].x, w.planes[b].y, w.planes[b].heading_deg = 515.0, 500.0, 180.0  # head-on
+    w.tick({0: {a: Action(fire=frozenset({0}))}, 1: {b: Action()}})
+    own = w.views()[1].planes[0]
+    assert own.engine_hits == 1
+    assert own.max_speed < CLASSES["fighter"].max_speed
 
 
 def test_a_kill_is_credited_to_the_round_that_struck_first_not_the_one_fired_first():

@@ -5,6 +5,7 @@ build each squadron's view. A plane that died this tick therefore contributes no
 appears as no contact -- one rule instead of a family of edge cases.
 """
 
+import math
 import random
 from dataclasses import dataclass
 
@@ -42,6 +43,32 @@ class Plane:
     ammo: list[int]
     cooldown: list[int]
     alive: bool = True
+    tail_hits: int = 0
+    engine_hits: int = 0
+    wing_hits: int = 0
+
+    def flying_class(self) -> PlaneClass:
+        """The class as this airframe flies it now, after its hits."""
+        return flight.damaged(self.cls, self.tail_hits, self.engine_hits, self.wing_hits)
+
+
+def hit_location(heading_deg: float, speed: float, bullet_vx: float, bullet_vy: float) -> str:
+    """Which system a round strikes: "tail", "engine" or "wing".
+
+    Decided by the direction the round came FROM, in the target's own frame -- the round's
+    velocity minus the target's -- so a pursuer's fire hits the tail even when the round is
+    barely overtaking. Quadrants: within 45 deg of the nose is the engine, within 45 deg of the
+    tail is the tail, and both sides are wings.
+    """
+    rvx = bullet_vx - geom.cos_deg(heading_deg) * speed
+    rvy = bullet_vy - geom.sin_deg(heading_deg) * speed
+    came_from = math.degrees(math.atan2(-rvy, -rvx))
+    off_nose = abs(geom.angle_diff(came_from, heading_deg))
+    if off_nose < 45.0:
+        return "engine"
+    if off_nose > 135.0:
+        return "tail"
+    return "wing"
 
 
 class World:
@@ -192,7 +219,7 @@ class World:
                 continue
             a = actions.get(pid, Action())
             p.x, p.y, p.heading_deg, p.speed = flight.step(
-                p.cls, p.x, p.y, p.heading_deg, p.speed, p.hp, p.cls.hp, a.throttle, a.steer, self.arena
+                p.flying_class(), p.x, p.y, p.heading_deg, p.speed, a.throttle, a.steer, self.arena
             )
             for i in range(len(p.cooldown)):
                 p.cooldown[i] = max(0, p.cooldown[i] - 1)
@@ -261,9 +288,16 @@ class World:
         for _, idx, target in candidates:
             if not target.alive:
                 continue
-            b, _, _ = self._segments[idx]
+            b, dx, dy = self._segments[idx]
             spent.add(idx)
             target.hp -= b.damage
+            location = hit_location(target.heading_deg, target.speed, dx, dy)
+            if location == "tail":
+                target.tail_hits += 1
+            elif location == "engine":
+                target.engine_hits += 1
+            else:
+                target.wing_hits += 1
             self.damage_dealt[b.squadron] += b.damage
             key = (b.squadron, target.id)
             self._damage_ledger[key] = self._damage_ledger.get(key, 0.0) + b.damage
@@ -397,6 +431,7 @@ class World:
 
     @staticmethod
     def _own(p: Plane, contacts: tuple[Contact, ...]) -> OwnPlane:
+        flying = p.flying_class()
         return OwnPlane(
             id=p.id,
             kind=p.kind,
@@ -406,9 +441,9 @@ class World:
             speed=p.speed,
             hp=p.hp,
             hp_max=p.cls.hp,
-            stall_speed=p.cls.stall_speed,
-            corner_speed=p.cls.corner_speed,
-            max_speed=p.cls.max_speed,
+            stall_speed=flying.stall_speed,
+            corner_speed=flying.corner_speed,
+            max_speed=flying.max_speed,
             guns=tuple(
                 Gun(
                     name=g.name,
@@ -422,4 +457,7 @@ class World:
             ),
             contacts=contacts,
             bubble_range=p.cls.bubble_range,
+            tail_hits=p.tail_hits,
+            engine_hits=p.engine_hits,
+            wing_hits=p.wing_hits,
         )

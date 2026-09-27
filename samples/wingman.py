@@ -46,7 +46,7 @@ class Bot:
 
     def _engage(self, p, state, w, h):
         if p.contacts:
-            # Wounded first: fewer hits to finish, and a damaged plane flies worse.
+            # Wounded first: fewer hits to finish.
             target = min(p.contacts, key=lambda c: (c.hp, c.range))
             bearing = target.bearing_deg
             gun = p.guns[0]

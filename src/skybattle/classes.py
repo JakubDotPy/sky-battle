@@ -7,6 +7,15 @@ from typing import NamedTuple
 
 DEFAULT_TABLE = Path(__file__).with_name("classes.toml")
 
+# Limits on hit-location damage (see flight.damaged). They live here, not in flight.py,
+# because the table's own check below needs WING_CAP.
+TAIL_FLOOR = 0.5
+"""Tail hits can take a plane's turn rate down to this fraction of nominal, no further."""
+ENGINE_FLOOR = 0.5
+"""Engine hits can shrink the band between stall and top speed, and acceleration, to this."""
+WING_CAP = 1.5
+"""Wing hits can raise stall and corner speed to this multiple of nominal, no further."""
+
 
 class GunSpec(NamedTuple):
     name: str
@@ -37,6 +46,9 @@ class PlaneClass(NamedTuple):
     rear_cone_deg: float
     rear_cone_range: float
     bubble_range: float
+    tail_hit: float
+    engine_hit: float
+    wing_hit: float
     guns: tuple[GunSpec, ...]
 
 
@@ -78,6 +90,14 @@ def _check(c: PlaneClass, arena: tuple[float, float] | None) -> None:
             f"{c.turn_at_stall} / {c.turn_at_corner} / {c.turn_at_max} at "
             f"stall / corner / max; otherwise flying at stall speed and "
             f"pirouetting is the dominant strategy"
+        )
+    for label, frac in (("tail_hit", c.tail_hit), ("engine_hit", c.engine_hit), ("wing_hit", c.wing_hit)):
+        if not 0.0 <= frac <= 1.0:
+            raise ValueError(f"{c.name}: {label} must be in [0, 1], got {frac}")
+    if c.stall_speed * WING_CAP >= c.max_speed:
+        raise ValueError(
+            f"{c.name}: stall_speed {c.stall_speed} x WING_CAP {WING_CAP} must stay below "
+            f"max_speed {c.max_speed}, or wing hits could leave the plane unable to fly"
         )
     if c.bubble_range < 0:
         raise ValueError(f"{c.name}: bubble_range must be >= 0, got {c.bubble_range}")

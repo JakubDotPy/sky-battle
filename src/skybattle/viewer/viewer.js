@@ -617,7 +617,13 @@ function drawDegradedBadge(frame) {
   degradedBadgeEl.hidden = false;
 }
 
-// The selected plane's own facts -- id, kind, hp, speed, per-gun ammo. Not
+// Hits per system, by where each round came from. `?? 0` keeps replays
+// recorded before hit location existed readable.
+function hitsText(plane) {
+  return `hits tail ${plane.tail_hits ?? 0}  eng ${plane.engine_hits ?? 0}  wing ${plane.wing_hits ?? 0}`;
+}
+
+// The selected plane's own facts -- id, kind, hp, speed, hits, per-gun ammo. Not
 // the full side panel (that is V4), just enough to read while scrubbing.
 function drawSelection(plane) {
   if (!plane) {
@@ -630,6 +636,7 @@ function drawSelection(plane) {
   selectionEl.textContent =
     `#${plane.id} SQ${plane.squadron} ${plane.kind}${plane.alive ? "" : " (dead)"}\n` +
     `hp ${plane.hp}/${plane.hp_max}  spd ${plane.speed.toFixed(1)}\n` +
+    `${hitsText(plane)}\n` +
     `ammo [${plane.ammo.join(", ")}]`;
   selectionEl.hidden = false;
 }
@@ -819,7 +826,7 @@ function buildPlaneRow(plane, color) {
 
   const sub = document.createElement("div");
   sub.className = "plane-sub";
-  sub.textContent = `hp ${plane.hp}/${plane.hp_max}  ammo [${plane.ammo.join(", ")}]`;
+  sub.textContent = `hp ${plane.hp}/${plane.hp_max}  ammo [${plane.ammo.join(", ")}]\n${hitsText(plane)}`;
   row.appendChild(sub);
 
   return row;

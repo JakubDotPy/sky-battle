@@ -88,5 +88,5 @@ def test_steer_docstring_matches_the_flight_model_sign():
     from skybattle.flight import step
 
     fighter = load_classes()["fighter"]
-    _, _, heading, _ = step(fighter, 500.0, 500.0, 0.0, 5.0, 100, 100, 0.0, 1.0, (2000.0, 2000.0))
+    _, _, heading, _ = step(fighter, 500.0, 500.0, 0.0, 5.0, 0.0, 1.0, (2000.0, 2000.0))
     assert 0.0 < heading < 90.0

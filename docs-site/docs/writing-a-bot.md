@@ -161,18 +161,24 @@ class OwnPlane(NamedTuple):
     speed: float  # units per tick
     hp: int
     hp_max: int
-    stall_speed: float
+    stall_speed: float  # current limits, with this plane's hits applied
     corner_speed: float
     max_speed: float
     guns: tuple[Gun, ...]
     contacts: tuple[Contact, ...]
     bubble_range: float  # this plane's own vision bubble radius
+    tail_hits: int  # hits taken from behind: less turn rate
+    engine_hits: int  # hits taken from ahead: less speed and acceleration
+    wing_hits: int  # hits taken from the sides: higher stall and corner speed
 ```
 
 Own-plane state is never fogged — everything about a plane you control, you see exactly. That
 includes `stall_speed`, `corner_speed` and `max_speed`, which are what let a bot fly one file
 against any class without hard-coding numbers per kind (see [Plane classes](classes.md) for what
-those numbers actually are).
+those numbers actually are). They are the plane's **current** limits: a hit to the engine or a
+wing moves them (see [Damage](index.md#damage)), so a bot that reads them every tick flies its
+damaged plane correctly without extra work. Tail hits cost turn rate, which has no field; count
+`tail_hits` if your bot needs to know.
 
 Each gun:
 

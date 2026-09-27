@@ -20,6 +20,15 @@ the minimum; see [Plane classes](classes.md#turn-rate-peaks-at-corner-speed-not-
 the target a plane's own bulk presents to an incoming bullet, so a bomber's high hit-point pool is partly paid for by
 being an easier target.
 
+## Hit location
+
+{{ hit_table() }}
+
+Each hit takes the listed fraction of the nominal value, stacking linearly: a tail hit costs turn rate at every speed,
+an engine hit costs acceleration and shrinks the band between stall and top speed, and a wing hit adds to stall and
+corner speed. Hits stop counting at half the turn rate, half the speed band, and 1.5 times the stall speed. The round's
+direction is judged relative to the target's own motion; see [Damage](index.md#damage).
+
 ## Guns
 
 {{ gun_table() }}
@@ -103,6 +112,9 @@ class OwnPlane(NamedTuple):
     guns: tuple[Gun, ...]
     contacts: tuple[Contact, ...] = ()
     bubble_range: float = 0.0
+    tail_hits: int = 0
+    engine_hits: int = 0
+    wing_hits: int = 0
 
 
 class View(NamedTuple):

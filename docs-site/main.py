@@ -28,6 +28,7 @@ def define_env(env):
     env.macro(turn_curve_chart)
     env.macro(bubble_cone_chart)
     env.macro(airframe_table)
+    env.macro(hit_table)
     env.macro(gun_table)
     env.macro(cone_table)
 
@@ -66,6 +67,16 @@ def airframe_table() -> str:
             f"{c.max_speed:g} u/tick | {c.turn_at_stall:g} / {c.turn_at_corner:g} / "
             f"{c.turn_at_max:g} deg | {c.bubble_range:g} u |"
         )
+    return "\n".join(rows)
+
+
+def hit_table() -> str:
+    header = "| Class | Tail hit: turn rate | Engine hit: speed band, accel | Wing hit: stall, corner speed |"
+    sep = "|---|---|---|---|"
+    rows = [header, sep]
+    for k in ORDER:
+        c = CLASSES[k]
+        rows.append(f"| {k} | -{c.tail_hit:.0%} | -{c.engine_hit:.0%} | +{c.wing_hit:.0%} |")
     return "\n".join(rows)
 
 
