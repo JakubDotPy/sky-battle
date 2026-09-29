@@ -39,6 +39,8 @@ bot  = "bot_b.py"
     assert game.arena == (2000.0, 2000.0)
     assert game.seed == 1
     assert game.deadline == 0.05
+    assert game.clouds == 6
+    assert game.cloud_radius == (80.0, 200.0)
     assert [p.name for p in game.players] == ["a", "b"]
 
 
@@ -272,3 +274,47 @@ def test_a_non_integer_api_version_is_a_clear_error(tmp_path):
     game.write_text('[game]\n[[players]]\nname = "a"\nbot = "bad.py"\n')
     with pytest.raises(ValueError, match="API_VERSION must be an integer literal"):
         load_game(game)
+
+
+# ------------------------------------------------------------------ clouds
+
+
+def _cloud_game(tmp_path, lines):
+    (tmp_path / "bot.py").write_text('SQUADRON = ["scout", "fighter"]\n')
+    return _write(
+        tmp_path / "game.toml",
+        f"""
+[game]
+{lines}
+
+[[players]]
+name = "a"
+bot  = "bot.py"
+
+[[players]]
+name = "b"
+bot  = "bot.py"
+""",
+    )
+
+
+def test_a_host_sets_the_cloud_count_and_radius_range(tmp_path):
+    game = load_game(_cloud_game(tmp_path, "clouds = 0\ncloud_radius = [60, 120]"))
+    assert game.clouds == 0
+    assert game.cloud_radius == (60.0, 120.0)
+
+
+@pytest.mark.parametrize(
+    ("lines", "match"),
+    [
+        ("clouds = -1", "clouds must be"),
+        ("clouds = 2.5", "clouds must be"),
+        ("cloud_radius = [100]", "cloud_radius must be"),
+        ("cloud_radius = [200, 100]", "cloud_radius needs"),
+        ("cloud_radius = [0, 100]", "cloud_radius needs"),
+        ("cloud_radius = [100, 501]", "quarter of the shorter arena side"),
+    ],
+)
+def test_bad_cloud_settings_are_rejected(tmp_path, lines, match):
+    with pytest.raises(ValueError, match=match):
+        load_game(_cloud_game(tmp_path, lines))

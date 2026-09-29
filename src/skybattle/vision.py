@@ -6,16 +6,21 @@ cheat.
 """
 
 import itertools
+import math
 from collections.abc import Mapping
 
 from . import geom
-from .state import Contact
+from .state import Cloud, Contact
 
 QUANT_ANGLE = 2
 """Decimal places for bot-visible angles. Coarser than any cross-platform libm disagreement."""
 
 QUANT_RANGE = 1
 """Decimal places for bot-visible ranges."""
+
+SEE_THROUGH_RANGE = 40.0
+"""Planes this close see each other whatever cloud is in the way: a few plane lengths, so two
+planes inside the same cloud can still find each other at point-blank range."""
 
 
 def in_cone(
@@ -58,10 +63,44 @@ def in_bubble(ox: float, oy: float, bubble_range: float, tx: float, ty: float, w
     return round(geom.distance(ox, oy, tx, ty, w, h), QUANT_RANGE) <= bubble_range
 
 
-def sees(observer, target, arena: tuple[float, float]) -> bool:
-    """Whether `observer` has `target` in its vision bubble or either of its cones."""
+def blocked(
+    ox: float, oy: float, tx: float, ty: float, clouds: tuple[Cloud, ...], w: float, h: float
+) -> bool:
+    """Whether any cloud lies across the sightline from o to t, either end inside one included.
+
+    Clouds are placed in the frame of the sightline's MIDPOINT, not the observer's. On a torus
+    the shortest offset from the observer can pick the wrong copy of a cloud near the far end
+    of a long sightline; every point of the sightline is within half its length of the
+    midpoint, and game.py keeps cloud radius plus half the longest sightline under half the
+    arena, so the midpoint's nearest copy is always the one that matters.
+    """
+    dx, dy = geom.delta(ox, oy, tx, ty, w, h)
+    mx, my = ox + dx / 2.0, oy + dy / 2.0
+    length2 = dx * dx + dy * dy
+    for c in clouds:
+        cx, cy = geom.delta(mx, my, c.x, c.y, w, h)
+        # The sightline runs from -d/2 to +d/2 in this frame; find its point nearest the cloud.
+        t = 0.0 if length2 == 0.0 else min(max((cx * dx + cy * dy) / length2, -0.5), 0.5)
+        if round(math.hypot(cx - t * dx, cy - t * dy), QUANT_RANGE) <= c.radius:
+            return True
+    return False
+
+
+def sees(observer, target, arena: tuple[float, float], clouds: tuple[Cloud, ...] = ()) -> bool:
+    """Whether `observer` has `target` in its vision bubble or either of its cones.
+
+    A cloud across the sightline hides the target from all three, unless the two are within
+    SEE_THROUGH_RANGE of each other.
+    """
     w, h = arena
     c = observer.cls
+    if (
+        clouds
+        and round(geom.distance(observer.x, observer.y, target.x, target.y, w, h), QUANT_RANGE)
+        > SEE_THROUGH_RANGE
+        and blocked(observer.x, observer.y, target.x, target.y, clouds, w, h)
+    ):
+        return False
     # Cheapest test first -- one distance, no bearing -- so it short-circuits the common
     # close-range case before either cone check runs.
     if in_bubble(observer.x, observer.y, c.bubble_range, target.x, target.y, w, h):

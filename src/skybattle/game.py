@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .classes import PlaneClass, load_classes
 from .state import API_VERSION
+from .world import World
 
 DEFAULT_ARENA = (2000.0, 2000.0)
 
@@ -35,6 +36,8 @@ class Game:
     seed: int
     deadline: float
     players: list[Player]
+    clouds: int = World.CLOUDS
+    cloud_radius: tuple[float, float] = World.CLOUD_RADIUS
 
 
 def _module_assign(bot_path: Path, name: str) -> ast.expr | None:
@@ -127,6 +130,7 @@ def load_game(path: str | Path) -> Game:
     arena = (float(arena_raw[0]), float(arena_raw[1]))
     seed = game.get("seed", 1)
     deadline = game.get("deadline", 0.05)
+    clouds, cloud_radius = _clouds(path, game, arena)
 
     player_specs = raw.get("players", [])
     if not player_specs:
@@ -168,7 +172,33 @@ def load_game(path: str | Path) -> Game:
         seed=seed,
         deadline=deadline,
         players=players,
+        clouds=clouds,
+        cloud_radius=cloud_radius,
     )
+
+
+def _clouds(path: Path, game: dict, arena: tuple[float, float]) -> tuple[int, tuple[float, float]]:
+    """`clouds` and `cloud_radius` from [game], validated.
+
+    The radius cap is a quarter of the shorter arena side. Every sight range is already held
+    under half of it (see load_classes), so a cloud's radius plus half the longest sightline
+    stays under half the arena, which is what vision.blocked needs to find the right copy of a
+    cloud on the torus.
+    """
+    count = game.get("clouds", World.CLOUDS)
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        raise ValueError(f"{path}: [game] clouds must be a whole number >= 0, got {count!r}")
+    radius_raw = game.get("cloud_radius", list(World.CLOUD_RADIUS))
+    if len(radius_raw) != 2:
+        raise ValueError(f"{path}: [game] cloud_radius must be [smallest, largest], got {radius_raw!r}")
+    lo, hi = float(radius_raw[0]), float(radius_raw[1])
+    cap = min(arena) / 4.0
+    if not 0.0 < lo <= hi <= cap:
+        raise ValueError(
+            f"{path}: [game] cloud_radius needs 0 < smallest <= largest <= {cap:g} "
+            f"(a quarter of the shorter arena side), got {radius_raw!r}"
+        )
+    return count, (lo, hi)
 
 
 def check_squadron(

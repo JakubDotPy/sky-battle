@@ -38,6 +38,7 @@ def make_header(
     squadrons: list[list[str]],
     table_path: Path | None = None,
     bot_paths: list[str | Path] | None = None,
+    clouds: tuple = (),
 ) -> dict:
     """Everything needed to know whether two results are comparable.
 
@@ -57,6 +58,11 @@ def make_header(
             {"path": str(p), "sha256": hashlib.sha256(Path(p).read_bytes()).hexdigest()}
             for p in (bot_paths or [])
         ],
+        # Fixed for the round, so the header rather than every frame. The seed alone would
+        # reproduce them, but only given the host's cloud settings, which nothing else records.
+        "clouds": [[round(c.x, 3), round(c.y, 3), round(c.radius, 3)] for c in clouds],
+        # So the viewer draws cloud shadows by the engine's rule rather than its own copy of it.
+        "see_through_range": vision.SEE_THROUGH_RANGE,
         "api_version": API_VERSION,
         "engine_version": ENGINE_VERSION,
         # `random`'s stream stability across interpreter versions is not guaranteed, so a
@@ -106,7 +112,13 @@ class FatWriter(_Writer):
         for sq in sorted(world.damage_dealt):
             mine = [p for p in living if p.squadron == sq]
             seen = sorted(
-                {e.id for e in living if e.squadron != sq for o in mine if vision.sees(o, e, world.arena)}
+                {
+                    e.id
+                    for e in living
+                    if e.squadron != sq
+                    for o in mine
+                    if vision.sees(o, e, world.arena, world.clouds)
+                }
             )
             visible[str(sq)] = seen
 

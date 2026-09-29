@@ -41,17 +41,29 @@ def run_round(
     deadline: float = 0.05,
     round_index: int = 1,
     round_tick_limit: int = World.ROUND_TICK_LIMIT,
+    clouds: int = 0,
+    cloud_radius: tuple[float, float] = World.CLOUD_RADIUS,
 ) -> RoundResult:
     table_path = Path(table_path) if table_path is not None else None
     classes = classes or load_classes(table_path)
-    world = World(arena, squadrons, classes, seed=seed, round_tick_limit=round_tick_limit)
+    world = World(
+        arena,
+        squadrons,
+        classes,
+        seed=seed,
+        round_tick_limit=round_tick_limit,
+        clouds=clouds,
+        cloud_radius=cloud_radius,
+    )
     bots = [BotProcess(p, tick_deadline=deadline) for p in bot_paths]
 
     thin = fat = None
     if replay_dir is not None:
         d = Path(replay_dir)
         d.mkdir(parents=True, exist_ok=True)
-        header = make_header(seed, arena, squadrons, table_path=table_path, bot_paths=bot_paths)
+        header = make_header(
+            seed, arena, squadrons, table_path=table_path, bot_paths=bot_paths, clouds=world.clouds
+        )
         thin = ThinWriter(d / f"round-{round_index:03d}.thin.jsonl.gz", header)
         fat = FatWriter(d / f"round-{round_index:03d}.fat.jsonl.gz", header)
 

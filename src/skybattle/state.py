@@ -135,6 +135,17 @@ class ActionRejected(NamedTuple):
     reason: str
 
 
+class Cloud(NamedTuple):
+    """A circle that blocks sight -- cones and bubbles alike -- but never bullets.
+
+    Clouds are big and white, so every pilot sees every cloud: they are in every view in full.
+    """
+
+    x: float
+    y: float
+    radius: float
+
+
 class View(NamedTuple):
     """Everything one squadron knows at the start of one tick."""
 
@@ -143,3 +154,5 @@ class View(NamedTuple):
     planes: tuple[OwnPlane, ...]
     events: tuple[object, ...]
     rng: random.Random | None = None
+    clouds: tuple[Cloud, ...] = ()
+    """Fixed for the whole round. See vision.blocked for exactly what a cloud hides."""

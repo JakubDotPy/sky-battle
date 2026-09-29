@@ -65,6 +65,24 @@ choice, not an oversight: it is dramatically cheaper for the engine to compute, 
 better game — the interesting problem becomes reading an opponent's position rather than
 reading tracer fire.
 
+### Clouds
+
+A round has a handful of **clouds**: fixed circles, drawn fresh from the round's seed, that may
+overlap. A cloud blocks sight completely. If the straight line between two planes passes through
+one, including when either plane is inside it, neither sees the other, through a cone or a
+bubble. The one exception is point-blank range: planes within 40 units of each other always see
+each other, so two planes in the same cloud can still find each other. Clouds never stop bullets,
+so firing blind into the cloud where a contact vanished is legal, and a gamble.
+
+Every bot is told where every cloud is (`state.clouds`), because a cloud is the one thing in the
+sky nobody can miss. Diving into a cloud is how a plane breaks contact: the enemy loses it, and
+when it comes out it is a new contact with a new id. Clouds are placed with the same symmetry as
+the spawn, so every squadron starts with the same sky around it, and never on a spawn point. With
+three squadrons (or five or more) that symmetry only holds if no cloud reaches an arena edge, so
+those games keep every cloud inside the circle the arena's width spans around the centre, and the
+corners stay clear. The default is 6 clouds with a radius of 80 to 200 units; a host can change both (see
+[Running a game](running-a-game.md#running-a-game-file)).
+
 ## Guns
 
 Guns are **fixed mounts, not turrets**. A bot aims a gun by flying the aeroplane so the mount's

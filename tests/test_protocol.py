@@ -7,6 +7,7 @@ from skybattle.state import (
     Action,
     ActionRejected,
     BulletHit,
+    Cloud,
     Contact,
     ContactLost,
     Gun,
@@ -50,7 +51,9 @@ def _view():
         engine_hits=2,
         wing_hits=3,
     )
-    return View(tick=12, arena=(2000.0, 2000.0), planes=(p,), events=())
+    return View(
+        tick=12, arena=(2000.0, 2000.0), planes=(p,), events=(), clouds=(Cloud(x=1.0, y=2.0, radius=80.0),)
+    )
 
 
 def test_view_survives_a_json_round_trip_as_typed_objects():
@@ -65,6 +68,8 @@ def test_view_survives_a_json_round_trip_as_typed_objects():
     assert back.planes[0].contacts[0].seen_by == (0, 1)
     assert back.planes[0].guns[0].cooldown_ticks_left == 2
     assert back.planes[0].bubble_range == 120.0
+    assert back.clouds == (Cloud(x=1.0, y=2.0, radius=80.0),)
+    assert isinstance(back.clouds[0], Cloud)
     assert (back.planes[0].tail_hits, back.planes[0].engine_hits, back.planes[0].wing_hits) == (1, 2, 3)
 
 

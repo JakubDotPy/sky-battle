@@ -140,6 +140,7 @@ class View(NamedTuple):
     planes: tuple[OwnPlane, ...]
     events: tuple[object, ...]
     rng: random.Random | None
+    clouds: tuple[Cloud, ...]  # every cloud this round, each Cloud(x, y, radius)
 ```
 
 `state.planes` is your squadron, `state.arena` is `(width, height)`, and `state.tick` is the
@@ -148,6 +149,8 @@ that wants to break symmetry (a scout choosing a random search heading, say) can
 reproducibly rather than reaching for the global `random` module. In a real match this stream is
 reseeded fresh every tick rather than continuing across ticks, so treat it as good for one draw
 per tick, not as a generator you can rely on to keep advancing between calls to `act`.
+`state.clouds` never changes during a round, and it lists every cloud whether or not any of your
+planes is near one. A cloud blocks sight but not bullets; see [Clouds](index.md#clouds).
 
 ### Your own planes
 

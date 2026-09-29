@@ -4,6 +4,7 @@ import pytest
 
 from skybattle import geom, vision
 from skybattle.classes import load_classes
+from skybattle.state import Cloud
 
 ARENA = (2000.0, 2000.0)
 W, H = ARENA
@@ -194,3 +195,59 @@ def test_visibility_decision_uses_the_same_rounding_as_the_reported_values():
     out = vision.build_contacts(o, {1: (0,)}, {1: t}, {1: 1}, ARENA)
     assert out[0].range == round(out[0].range, vision.QUANT_RANGE)
     assert out[0].range <= cls.cone_range
+
+
+# ------------------------------------------------------------------ clouds
+
+CLOUD = (Cloud(x=250.0, y=100.0, radius=50.0),)
+
+
+def test_a_cloud_across_the_sightline_hides_a_target_dead_ahead():
+    o = _p(id=0, x=100.0, y=100.0, heading_deg=0.0)
+    t = _p(id=1, x=400.0, y=100.0, heading_deg=0.0)
+    assert not vision.sees(o, t, ARENA, CLOUD)
+
+
+def test_a_cloud_beside_the_sightline_hides_nothing():
+    o = _p(id=0, x=100.0, y=100.0, heading_deg=0.0)
+    t = _p(id=1, x=400.0, y=100.0, heading_deg=0.0)
+    assert vision.sees(o, t, ARENA, (Cloud(x=250.0, y=200.0, radius=50.0),))
+
+
+def test_a_cloud_blocks_the_bubble_too():
+    o = _p(id=0, x=100.0, y=100.0, heading_deg=180.0)  # facing away: only the bubble could see
+    t = _p(id=1, x=200.0, y=100.0, heading_deg=0.0)
+    assert vision.sees(o, t, ARENA)
+    assert not vision.sees(o, t, ARENA, (Cloud(x=150.0, y=100.0, radius=10.0),))
+
+
+def test_a_target_inside_a_cloud_is_hidden_and_cannot_see_out():
+    o = _p(id=0, x=100.0, y=100.0, heading_deg=0.0)
+    t = _p(id=1, x=250.0, y=100.0, heading_deg=180.0)  # at the cloud's centre, facing o
+    assert not vision.sees(o, t, ARENA, CLOUD)
+    assert not vision.sees(t, o, ARENA, CLOUD)
+
+
+def test_planes_within_see_through_range_see_each_other_inside_a_cloud():
+    o = _p(id=0, x=240.0, y=100.0, heading_deg=0.0)
+    t = _p(id=1, x=240.0 + vision.SEE_THROUGH_RANGE, y=100.0, heading_deg=0.0)
+    assert vision.sees(o, t, ARENA, CLOUD)
+
+
+def test_a_cloud_blocks_a_sightline_that_crosses_the_torus_seam():
+    # Observer near the east edge looking east, target just past the seam; the cloud straddles it.
+    o = _p(id=0, x=W - 150.0, y=100.0, heading_deg=0.0)
+    t = _p(id=1, x=150.0, y=100.0, heading_deg=0.0)
+    assert vision.sees(o, t, ARENA)
+    assert not vision.sees(o, t, ARENA, (Cloud(x=10.0, y=100.0, radius=30.0),))
+
+
+def test_blocked_uses_the_cloud_copy_nearest_the_sightline_not_the_observer():
+    # A long sightline whose far end is near a cloud that, measured from the observer, would
+    # be nearest across the seam in the other direction.
+    o = (100.0, 1000.0)
+    t = (1000.0, 1000.0)
+    # 1050 u east of the observer, so its nearest copy FROM THE OBSERVER is 950 u west -- nowhere
+    # near the sightline -- but it covers the target end.
+    far = (Cloud(x=1150.0, y=1000.0, radius=200.0),)
+    assert vision.blocked(*o, *t, far, W, H)

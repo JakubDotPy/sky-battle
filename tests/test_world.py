@@ -2,7 +2,7 @@ import pytest
 
 from skybattle import geom
 from skybattle.classes import load_classes
-from skybattle.state import Action, PlaneDestroyed
+from skybattle.state import Action, Cloud, PlaneDestroyed
 from skybattle.world import World, hit_location
 
 CLASSES = load_classes()
@@ -358,3 +358,76 @@ def test_squadron_seeds_do_not_collide_across_matches():
             key = w.squadron_seed(sq)
             assert key not in seen, f"{(seed, sq)} collides with {seen[key]}"
             seen[key] = (seed, sq)
+
+
+# ------------------------------------------------------------------ clouds
+
+
+def _cloudy(squadrons, clouds=6, seed=7):
+    return World(ARENA, squadrons, CLASSES, seed=seed, clouds=clouds)
+
+
+def test_clouds_are_placed_symmetrically_for_two_squadrons():
+    w = _cloudy([["fighter", "scout"], ["fighter", "scout"]])
+    assert len(w.clouds) == 6
+    for a, b in zip(w.clouds[0::2], w.clouds[1::2], strict=True):
+        # a point reflection through the arena centre, same radius
+        assert a.radius == b.radius
+        assert geom.wrap_delta(a.x + b.x, ARENA[0]) == pytest.approx(0.0, abs=1e-6)
+        assert geom.wrap_delta(a.y + b.y, ARENA[1]) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_clouds_are_rotationally_symmetric_for_three_squadrons():
+    """A 120 deg turn does not map a square torus onto itself, so no copy may reach an edge."""
+    cx, cy = ARENA[0] / 2.0, ARENA[1] / 2.0
+    for seed in range(20):
+        w = _cloudy([["fighter"]] * 3, clouds=9, seed=seed)
+        assert len(w.clouds) == 9
+        for trio in (w.clouds[i : i + 3] for i in range(0, 9, 3)):
+            for c in trio:
+                # wholly inside the arena, so nothing wrapped
+                assert c.radius <= c.x <= ARENA[0] - c.radius
+                assert c.radius <= c.y <= ARENA[1] - c.radius
+            a, b, d = trio
+            # b and d are a rotated by 120 and 240 degrees about the centre
+            for other, turn in ((b, 120.0), (d, 240.0)):
+                ex = cx + (a.x - cx) * geom.cos_deg(turn) - (a.y - cy) * geom.sin_deg(turn)
+                ey = cy + (a.x - cx) * geom.sin_deg(turn) + (a.y - cy) * geom.cos_deg(turn)
+                assert (other.x, other.y) == (pytest.approx(ex), pytest.approx(ey))
+
+
+def test_the_cloud_count_rounds_up_to_a_multiple_of_the_squadrons():
+    assert len(_cloudy([["fighter"]] * 3, clouds=4).clouds) == 6
+
+
+def test_no_cloud_covers_a_spawn_point():
+    for seed in range(20):
+        w = _cloudy([["fighter", "scout", "bomber"], ["fighter", "scout", "bomber"]], clouds=12, seed=seed)
+        for c in w.clouds:
+            for p in w.planes.values():
+                d = geom.distance(c.x, c.y, p.x, p.y, *ARENA)
+                assert d > c.radius + World.CLOUD_CLEARANCE
+
+
+def test_a_cloudless_world_draws_exactly_what_it_did_before_clouds():
+    plain, zero = _world(), World(ARENA, [["fighter"], ["fighter"]], CLASSES, seed=7, clouds=0)
+    assert zero.clouds == ()
+    assert [(p.x, p.y) for p in plain.planes.values()] == [(p.x, p.y) for p in zero.planes.values()]
+    assert plain.rng.random() == zero.rng.random()
+
+
+def test_every_view_carries_the_rounds_clouds():
+    w = _cloudy([["fighter"], ["fighter"]])
+    assert all(v.clouds == w.clouds for v in w.views().values())
+
+
+def test_a_cloud_between_two_planes_removes_the_contact():
+    w = _world()
+    a, b = min(w.planes), max(w.planes)
+    w.planes[a].x, w.planes[a].y, w.planes[a].heading_deg = 500.0, 500.0, 0.0
+    w.planes[b].x, w.planes[b].y = 800.0, 500.0
+    w.tick({0: {}, 1: {}})
+    assert w.views()[0].planes[0].contacts
+    w.clouds = (Cloud(x=700.0, y=500.0, radius=60.0),)
+    w.tick({0: {}, 1: {}})
+    assert not w.views()[0].planes[0].contacts

@@ -37,11 +37,17 @@ const SELECT_HIT_PAD = 12; // extra px of click slop beyond a plane's drawn radi
 const CONE_FILL_ALPHA = 0.12;
 const CONE_EDGE_ALPHA = 0.5;
 const BUBBLE_EDGE_ALPHA = 0.22; // subordinate to the cone -- context, not the subject
+const BUBBLE_FILL_ALPHA = 0.05; // just enough to show where a cloud cuts into the bubble
+const SHADOW_REACH_PX = 1e5; // a cloud's shadow is drawn out this far: past any cone, at any zoom
 const TRAIL_LENGTH = 40; // ticks of position history drawn behind each plane
 const TRAIL_ALPHA_MAX = 0.55; // alpha of the newest trail segment; fades to 0 with age
 
 const canvas = document.getElementById("arena");
 const ctx = canvas.getContext("2d");
+// The selected plane's vision is drawn here first, so cloud shadows can be cut
+// out of it without cutting into the arena, the trails or the clouds beneath.
+const visionCanvas = document.createElement("canvas");
+const vctx = visionCanvas.getContext("2d");
 const statusEl = document.getElementById("status");
 const selectionEl = document.getElementById("selection");
 const panelEl = document.getElementById("panel");
@@ -67,6 +73,8 @@ function cssVar(name) {
 const GRID_COLOR = cssVar("--grid");
 const BORDER_COLOR = cssVar("--border");
 const ACCENT_COLOR = cssVar("--accent");
+const CLOUD_COLOR = cssVar("--cloud");
+const CLOUD_EDGE_COLOR = cssVar("--cloud-edge");
 const SQUADRON_COLORS = [cssVar("--squadron-0"), cssVar("--squadron-1"), "#c792ea", "#8bd450"];
 
 const state = {
@@ -277,14 +285,15 @@ function render() {
   ctx.beginPath();
   ctx.rect(rect.left, rect.top, rect.w, rect.h);
   ctx.clip();
+  // Clouds at the very back: a spectator sees through them. Then trails, then
+  // the selected plane's vision with cloud shadows cut out, then bullets and
+  // planes, so sprites stay crisp on top of everything.
   drawSeamCopies(arenaW, arenaH, () => {
-    // Trails first (furthest back), then cones/bubble, so plane/bullet sprites
-    // stay crisp on top of both.
+    for (const c of state.header.clouds ?? []) drawCloud(c);
     for (const p of frame.planes) drawTrail(p);
-    if (selected && selected.alive) {
-      drawCones(selected);
-      drawBubble(selected);
-    }
+  });
+  if (selected && selected.alive) drawVision(selected, arenaW, arenaH);
+  drawSeamCopies(arenaW, arenaH, () => {
     for (const b of frame.bullets) drawBullet(b);
     for (const p of frame.planes) drawPlane(p, selected, frame.visible);
   });
@@ -337,6 +346,17 @@ function drawSeamCopies(arenaW, arenaH, drawFn) {
     drawFn();
     ctx.restore();
   }
+}
+
+function drawCloud(cloud) {
+  const [x, y, radius] = cloud;
+  ctx.fillStyle = CLOUD_COLOR;
+  ctx.strokeStyle = CLOUD_EDGE_COLOR;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(px(x), py(y), radius * state.scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
 }
 
 function drawBullet(bullet) {
@@ -534,59 +554,136 @@ function squadronColor(squadron) {
 // centred on heading_deg + 180. Both drawn as a low-alpha filled wedge with
 // a brighter edge -- context, not the subject, and kept readable even where
 // the two overlap.
-function drawCones(plane) {
-  const cx = px(plane.x);
-  const cy = py(plane.y);
+// The selected plane's cones and bubble, minus whatever the clouds hide: the
+// same rule as vision.blocked in the engine. Each cloud casts a shadow away from
+// the plane -- the cloud itself plus everything behind it, between the two
+// tangents -- except within see_through_range, where planes always see each
+// other. Drawn for every seam copy of the plane against every copy of every
+// cloud in reach, so a shadow falls correctly across the torus seam.
+function drawVision(plane, arenaW, arenaH) {
+  const dpr = window.devicePixelRatio || 1;
+  if (visionCanvas.width !== canvas.width || visionCanvas.height !== canvas.height) {
+    visionCanvas.width = canvas.width;
+    visionCanvas.height = canvas.height;
+  }
+  vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const offsets = seamOffsets(arenaW, arenaH);
+  const reach = Math.max(plane.cone_range, plane.rear_cone_range, plane.bubble_range);
+  const seeThroughPx = (state.header.see_through_range ?? 0) * state.scale;
+  // One copy at a time, each composited before the next: a shadow reaches
+  // right across the canvas, and must never erase another copy's cone.
+  for (const [ox, oy] of offsets) {
+    const wx = plane.x + ox;
+    const wy = plane.y + oy;
+    if (wx < -reach || wx > arenaW + reach || wy < -reach || wy > arenaH + reach) continue;
+    vctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+    const cx = px(plane.x + ox);
+    const cy = py(plane.y + oy);
+    drawCones(vctx, plane, cx, cy);
+    drawBubble(vctx, plane, cx, cy);
+
+    vctx.save();
+    // Clip away the see-through disc, so no shadow can reach into it.
+    vctx.beginPath();
+    vctx.rect(0, 0, canvas.clientWidth, canvas.clientHeight);
+    vctx.arc(cx, cy, seeThroughPx, 0, Math.PI * 2);
+    vctx.clip("evenodd");
+    vctx.globalCompositeOperation = "destination-out";
+    for (const [x, y, radius] of state.header.clouds ?? []) {
+      for (const [kx, ky] of offsets) {
+        const dx = x + kx - (plane.x + ox);
+        const dy = y + ky - (plane.y + oy);
+        if (Math.hypot(dx, dy) > reach + radius) continue;
+        castShadow(cx, cy, px(x + kx), py(y + ky), radius * state.scale);
+      }
+    }
+    vctx.restore();
+    ctx.drawImage(visionCanvas, 0, 0, canvas.clientWidth, canvas.clientHeight);
+  }
+}
+
+// Erase what a cloud at (sx, sy) hides from an observer at (cx, cy), all in
+// canvas pixels. An observer inside the cloud sees nothing at all.
+function castShadow(cx, cy, sx, sy, rPx) {
+  const d = Math.hypot(sx - cx, sy - cy);
+  vctx.beginPath();
+  if (d <= rPx) {
+    vctx.rect(0, 0, canvas.clientWidth, canvas.clientHeight);
+    vctx.fill();
+    return;
+  }
+  const toward = Math.atan2(sy - cy, sx - cx);
+  const spread = Math.asin(rPx / d); // half the angle the cloud subtends
+  const tangent = Math.sqrt(d * d - rPx * rPx);
+  const ray = (angle, len) => [cx + Math.cos(angle) * len, cy + Math.sin(angle) * len];
+  // Tangent point, out along that tangent, out along the centre line, out
+  // along the other tangent, back to its tangent point. The centre-line point
+  // keeps the far edge far away even when the shadow is nearly a half-plane.
+  vctx.moveTo(...ray(toward + spread, tangent));
+  vctx.lineTo(...ray(toward + spread, SHADOW_REACH_PX));
+  vctx.lineTo(...ray(toward, SHADOW_REACH_PX));
+  vctx.lineTo(...ray(toward - spread, SHADOW_REACH_PX));
+  vctx.lineTo(...ray(toward - spread, tangent));
+  vctx.closePath();
+  vctx.fill();
+  vctx.beginPath();
+  vctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+  vctx.fill();
+}
+
+function drawCones(g, plane, cx, cy) {
   const color = squadronColor(plane.squadron);
   if (plane.cone_deg > 0 && plane.cone_range > 0) {
-    drawConeWedge(cx, cy, plane.heading_deg, plane.cone_deg, plane.cone_range, color);
+    drawConeWedge(g, cx, cy, plane.heading_deg, plane.cone_deg, plane.cone_range, color);
   }
   if (plane.rear_cone_deg > 0 && plane.rear_cone_range > 0) {
-    drawConeWedge(cx, cy, plane.heading_deg + 180, plane.rear_cone_deg, plane.rear_cone_range, color);
+    drawConeWedge(g, cx, cy, plane.heading_deg + 180, plane.rear_cone_deg, plane.rear_cone_range, color);
   }
 }
 
 // Heading-independent awareness radius, drawn as a dashed ring rather than the cone's filled
 // wedge -- visually subordinate, since it is context for the cone, not the subject. Always the
 // recorded bubble_range; never a number this file invents.
-function drawBubble(plane) {
+function drawBubble(g, plane, cx, cy) {
   if (!(plane.bubble_range > 0)) return;
-  const cx = px(plane.x);
-  const cy = py(plane.y);
   const radiusPx = plane.bubble_range * state.scale;
+  const color = squadronColor(plane.squadron);
 
-  ctx.save();
-  ctx.globalAlpha = BUBBLE_EDGE_ALPHA;
-  ctx.strokeStyle = squadronColor(plane.squadron);
-  ctx.lineWidth = 1;
-  ctx.setLineDash([3, 3]);
-  ctx.beginPath();
-  ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
+  g.save();
+  g.beginPath();
+  g.arc(cx, cy, radiusPx, 0, Math.PI * 2);
+  g.globalAlpha = BUBBLE_FILL_ALPHA;
+  g.fillStyle = color;
+  g.fill();
+  g.globalAlpha = BUBBLE_EDGE_ALPHA;
+  g.strokeStyle = color;
+  g.lineWidth = 1;
+  g.setLineDash([3, 3]);
+  g.stroke();
+  g.restore();
 }
 
-function drawConeWedge(cx, cy, headingDeg, widthDeg, range, color) {
+function drawConeWedge(g, cx, cy, headingDeg, widthDeg, range, color) {
   const headingRad = (headingDeg * Math.PI) / 180;
   const halfAngle = (widthDeg * Math.PI) / 360; // widthDeg/2, in radians
   const rangePx = range * state.scale;
 
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(-headingRad); // same y-flip as drawPlane's heading rotation
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.arc(0, 0, rangePx, -halfAngle, halfAngle);
-  ctx.closePath();
-  ctx.globalAlpha = CONE_FILL_ALPHA;
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.globalAlpha = CONE_EDGE_ALPHA;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.restore();
+  g.save();
+  g.translate(cx, cy);
+  g.rotate(-headingRad); // same y-flip as drawPlane's heading rotation
+  g.beginPath();
+  g.moveTo(0, 0);
+  g.arc(0, 0, rangePx, -halfAngle, halfAngle);
+  g.closePath();
+  g.globalAlpha = CONE_FILL_ALPHA;
+  g.fillStyle = color;
+  g.fill();
+  g.globalAlpha = CONE_EDGE_ALPHA;
+  g.strokeStyle = color;
+  g.lineWidth = 1;
+  g.stroke();
+  g.restore();
 }
 
 function drawReadout(frame) {

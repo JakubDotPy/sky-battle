@@ -18,6 +18,7 @@ from . import replay
 from .classes import DEFAULT_TABLE, load_classes
 from .game import Game, check_squadron, load_game, read_squadron
 from .match import MatchResult, run_match
+from .world import World
 
 DEFAULT_SQUADRON = ["scout", "fighter"]
 
@@ -171,6 +172,8 @@ def _play(game_file: Path, replay_dir: Path | None) -> int:
         deadline=game.deadline,
         replay_dir=replay_dir,
         round_tick_limit=game.ticks_per_round,
+        clouds=game.clouds,
+        cloud_radius=game.cloud_radius,
     )
 
     # Just the player's name -- `_print_result_lines` already wraps it in one pair of
@@ -216,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     duel.add_argument("--arena", type=float, nargs=2, default=[2000.0, 2000.0])
     duel.add_argument("--deadline", type=float, default=0.05)
     duel.add_argument("--replay-dir", type=Path, default=None)
+    duel.add_argument("--clouds", type=int, default=World.CLOUDS, help="clouds per round, 0 for none")
     duel.add_argument("--rules", action="store_true", help="print the class table and exit")
 
     play = subs.add_parser("play", help="run a match from a host's game file")
@@ -260,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         classes=classes,
         deadline=args.deadline,
         replay_dir=args.replay_dir,
+        clouds=args.clouds,
     )
 
     labels = {0: args.bot_a.name, 1: args.bot_b.name}

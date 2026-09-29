@@ -16,6 +16,7 @@ from .state import (
     Action,
     ActionRejected,
     BulletHit,
+    Cloud,
     Contact,
     ContactLost,
     Gun,
@@ -80,6 +81,13 @@ class World:
     with no walls a faster plane can outrun a pursuer forever. So an explicit clock is
     load-bearing, not optional.
     """
+    CLOUDS = 6
+    """How many clouds a host gets unless they say otherwise. A World itself defaults to none."""
+    CLOUD_RADIUS = (80.0, 200.0)
+    """Each cloud's radius is drawn from this range. The smallest is still about three turn
+    circles across, so a plane can orbit inside one; the largest is about a bomber's bubble."""
+    CLOUD_CLEARANCE = 50.0
+    """Minimum gap between a cloud's edge and any spawn point, so nobody starts the round hidden."""
 
     def __init__(
         self,
@@ -89,6 +97,8 @@ class World:
         seed: int,
         round_tick_limit: int = ROUND_TICK_LIMIT,
         inactivity_ticks: int = INACTIVITY_TICKS,
+        clouds: int = 0,
+        cloud_radius: tuple[float, float] = CLOUD_RADIUS,
     ) -> None:
         self.arena = arena
         self.classes = classes
@@ -96,7 +106,7 @@ class World:
         self.round_tick_limit = round_tick_limit
         self.inactivity_ticks = inactivity_ticks
         self.rng = random.Random(seed)
-        """The engine's own stream: spawn jitter (drawn once, below) and, every tick, each
+        """The engine's own stream: spawn jitter and then clouds (drawn once, below) and, every tick, each
         round's dispersion (drawn in `_fire`). Never handed to a bot -- a bot drawing from this
         would let it predict or manipulate its own scatter. Any new draw added anywhere in a
         tick reshuffles every dispersion value downstream of it, so keep draws in a fixed,
@@ -136,6 +146,7 @@ class World:
         self._views_tick: int | None = None
         self._views_cache: dict[int, View] = {}
         self._spawn(squadrons)
+        self.clouds = self._place_clouds(len(squadrons), clouds, cloud_radius)
 
     # ---------------------------------------------------------------- setup
 
@@ -175,6 +186,52 @@ class World:
                     cooldown=[0 for _ in cls.guns],
                 )
                 next_id += 1
+
+    def _place_clouds(self, n: int, count: int, radius_range: tuple[float, float]) -> tuple[Cloud, ...]:
+        """Clouds with the same rotational symmetry as the spawn, so neither side is favoured.
+
+        Each cloud is drawn once and copied into every squadron's sector, rotated about the
+        centre by the same angle that separates the spawns -- in coordinates normalised by the
+        arena's size, as `_spawn` places squadrons. `count` is rounded UP to a multiple of the
+        squadron count so every sector gets the same clouds. Clouds may overlap. A candidate
+        that would cover a spawn point is redrawn, up to a fixed number of tries, then skipped.
+
+        Only some rotations map the torus onto itself: a half turn always, a quarter turn on a
+        square arena. For those the whole arena is fair game. For any other (three squadrons,
+        five or more) a copy that crossed an edge would wrap to somewhere that breaks the
+        symmetry, so every cloud is kept wholly inside the disc the arena's width spans around
+        the centre: its copies then never reach an edge, and the price is cloudless corners.
+
+        Drawn AFTER the spawn, and only when there are clouds, so a cloudless round draws
+        exactly what it did before clouds existed.
+        """
+        if count <= 0:
+            return ()
+        w, h = self.arena
+        lo, hi = radius_range
+        whole_arena = n <= 2 or (n == 4 and w == h)
+        out: list[Cloud] = []
+        for _ in range(math.ceil(count / n)):
+            for _attempt in range(100):
+                x, y, r = self.rng.uniform(0.0, w), self.rng.uniform(0.0, h), self.rng.uniform(lo, hi)
+                u, v = x / w - 0.5, y / h - 0.5
+                if not whole_arena and math.hypot(u, v) > 0.5 - r / min(w, h):
+                    continue
+                copies = [
+                    (
+                        (w / 2.0 + (u * geom.cos_deg(a) - v * geom.sin_deg(a)) * w) % w,
+                        (h / 2.0 + (u * geom.sin_deg(a) + v * geom.cos_deg(a)) * h) % h,
+                    )
+                    for a in (360.0 / n * k for k in range(n))
+                ]
+                if all(
+                    geom.distance(cx, cy, p.x, p.y, w, h) > r + self.CLOUD_CLEARANCE
+                    for cx, cy in copies
+                    for p in self.planes.values()
+                ):
+                    out.extend(Cloud(x=cx, y=cy, radius=r) for cx, cy in copies)
+                    break
+        return tuple(out)
 
     def squadron_seed(self, squadron: int) -> str:
         """The seed for one squadron's bot RNG, derived from the match seed.
@@ -409,7 +466,7 @@ class World:
             seen: dict[int, list[int]] = {}
             for observer in mine:
                 for eid, enemy in sorted(enemies.items()):
-                    if vision.sees(observer, enemy, self.arena):
+                    if vision.sees(observer, enemy, self.arena, self.clouds):
                         seen.setdefault(eid, []).append(observer.id)
             seen_t = {eid: tuple(obs) for eid, obs in seen.items()}
 
@@ -424,6 +481,7 @@ class World:
                 ),
                 events=tuple(events),
                 rng=self._squadron_rng[sq],
+                clouds=self.clouds,
             )
         self._views_cache = out
         self._views_tick = self.tick_no

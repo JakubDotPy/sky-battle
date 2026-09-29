@@ -123,6 +123,13 @@ class View(NamedTuple):
     planes: tuple[OwnPlane, ...]
     events: tuple[object, ...]  # one of the five event types below
     rng: random.Random | None = None
+    clouds: tuple[Cloud, ...] = ()
+
+
+class Cloud(NamedTuple):
+    x: float
+    y: float
+    radius: float
 ```
 
 ### Events
@@ -175,6 +182,8 @@ file](running-a-game.md#running-a-game-file) for how the whole thing behaves.
 | `arena` | `[2000, 2000]` | `[width, height]`, checked against every class's cone and bubble ranges. |
 | `seed` | `1` | Each round within the match uses `seed`, `seed + 1`, `seed + 2`, ... in order. |
 | `deadline` | `0.05` | Per-tick wall-clock budget, in seconds, handed to each bot. |
+| `clouds` | `6` | Clouds per round, `0` for none. Rounded up to a multiple of the player count, to keep placement symmetric. |
+| `cloud_radius` | `[80, 200]` | `[smallest, largest]`; each cloud's radius is drawn from it. At most a quarter of the shorter arena side. |
 
 `[[players]]`, one block per player — a file needs at least one:
 
@@ -190,6 +199,6 @@ and checked against `planes_per_player` and the class table before the match sta
 ## CLI
 
 `sky-battle duel [bot_a] [bot_b] [--seed N] [--rounds N] [--arena W H] [--deadline SECONDS]
-[--replay-dir DIR] [--rules]`, `sky-battle play GAME_FILE [--replay-dir DIR]`, and `sky-battle
+[--clouds N] [--replay-dir DIR] [--rules]`, `sky-battle play GAME_FILE [--replay-dir DIR]`, and `sky-battle
 serve REPLAY_DIR [--port N] [--no-open]` are the whole command surface today — see [Running a
 game](running-a-game.md) for what each flag does and how to read the output.

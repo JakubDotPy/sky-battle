@@ -11,6 +11,7 @@ from .state import (
     Action,
     ActionRejected,
     BulletHit,
+    Cloud,
     Contact,
     ContactLost,
     Gun,
@@ -84,6 +85,7 @@ def encode_view(view: View, rng_seed: int | str) -> dict:
             for p in view.planes
         ],
         "events": [[type(e).__name__, list(e)] for e in view.events],
+        "clouds": [list(c) for c in view.clouds],
     }
 
 
@@ -123,6 +125,7 @@ def decode_view(payload: dict) -> View:
         planes=tuple(planes),
         events=tuple(_decode_event(name, body) for name, body in payload["events"]),
         rng=random.Random(payload["rng_seed"]),
+        clouds=tuple(Cloud(*(float(v) for v in c)) for c in payload["clouds"]),
     )
 
 

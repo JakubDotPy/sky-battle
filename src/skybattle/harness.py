@@ -11,7 +11,7 @@ Every argument has a sane default, so a test names only what it cares about.
 import random
 
 from .classes import load_classes
-from .state import Contact, Gun, OwnPlane, View
+from .state import Cloud, Contact, Gun, OwnPlane, View
 from .validate import validate  # re-exported on purpose: one checker, engine and author alike
 
 __all__ = ["contact", "gun", "make_state", "plane", "validate"]
@@ -108,6 +108,7 @@ def make_state(
     arena: tuple[float, float] = (2000.0, 2000.0),
     events: tuple[object, ...] = (),
     seed: int = 1,
+    clouds: tuple[Cloud, ...] = (),
 ) -> View:
     return View(
         tick=tick,
@@ -115,4 +116,5 @@ def make_state(
         planes=tuple(planes if planes is not None else [plane()]),
         events=events,
         rng=random.Random(seed),
+        clouds=clouds,
     )

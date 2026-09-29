@@ -35,6 +35,8 @@ sky-battle duel bots/alice.py bots/bob.py --seed 7 --rounds 11
 - `--deadline` (default `0.05` seconds) is the per-tick budget given to each bot; the first tick
   of a round always gets a larger allowance, since that is where a bot's own module-level
   imports land.
+- `--clouds N` (default `6`) sets how many clouds each round has, `0` for a clear sky — see
+  [Clouds](index.md#clouds). Cloud size is fixed for `duel`; only a game file can change it.
 - `--replay-dir DIR` writes one pair of replay files per round into `DIR` — see
   [Watching a match](#watching-a-match-the-browser-viewer) below.
 - `--rules` prints the raw balance table (`classes.toml`) and exits, without running a match.
@@ -98,10 +100,13 @@ directly. In the viewer:
 
 - The **timeline scrubber and step/play controls** move through the round tick by tick, at 1x,
   2x or 4x real time (space to play/pause, arrow keys to step).
-- **Click a plane** to select it. A selected plane gets its own facts panel (id, squadron, kind,
-  hit points, speed, per-gun ammo) and, if it is alive, its vision cones and bubble are drawn —
-  this is the single most useful debugging view the game has, since fog of war is the core
-  mechanic and "what could this plane actually see at tick 431" is otherwise invisible.
+- **Click a plane** to select it. A selected plane gets its own facts panel (id, squadron, kind, hit points, speed, hits
+  to tail, engine and wings, per-gun ammo) and, if it is alive, its vision cones and bubble are drawn — this is the
+  single most useful debugging view the game has, since fog of war is the core mechanic and "what could this plane
+  actually see at tick 431" is otherwise invisible.
+- **Clouds** are drawn as faint circles. You see straight through them; the pilots do not. The
+  selected plane's cones and bubble have each cloud's shadow cut out of them, the same rule the
+  engine uses, so a gap in the cone behind a cloud is exactly where that plane is blind.
 - Enemy planes the selected squadron **cannot currently see** are dimmed, using the same
   visibility the engine itself recorded for that tick — the viewer never recomputes fog of war,
   it only draws what the replay already says.
@@ -129,6 +134,8 @@ planes_per_player = 2           # default 2
 arena             = [2000, 2000]
 seed              = 7
 deadline          = 0.05
+clouds            = 6           # default 6; 0 for a clear sky
+cloud_radius      = [80, 200]   # default [80, 200]
 
 [[players]]
 name = "jakub"
